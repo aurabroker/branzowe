@@ -12,8 +12,7 @@ export const GET: RequestHandler = async ({ url, platform, request }) => {
 	const nip = czystyNip(url.searchParams.get('nip') ?? '');
 	if (!nipPoprawny(nip)) error(400, 'Nieprawidłowy NIP');
 	const klucz = platform?.env?.GUS_API_KEY;
-	const limiter = platform?.env?.LIMIT_GUS_IP;
-	if (!klucz || !limiter) error(503, 'Brak konfiguracji API REGON');
+	if (!klucz) error(503, 'Brak konfiguracji API REGON');
 
 	const cache = platform?.caches?.default;
 	const kluczCache = new Request(`https://cache.internal/gus/${nip}`);
@@ -24,8 +23,8 @@ export const GET: RequestHandler = async ({ url, platform, request }) => {
 
 	// Limit dopiero po pamięci podręcznej: powtórne pytanie o ten sam NIP nie
 	// obciąża GUS, więc nie zużywa limitu. Bez niego każdy mógł bez końca
-	// odpytywać rejestr na nasz klucz.
-	if (!(await wLimicie(limiter, `ip:${kluczIp(request)}`))) {
+	// odpytywać rejestr na nasz klucz. Binding istnieje tylko w Workerze.
+	if (!(await wLimicie(platform?.env?.LIMIT_GUS_IP, `ip:${kluczIp(request)}`))) {
 		error(429, 'Zbyt wiele zapytań — spróbuj ponownie za minutę');
 	}
 

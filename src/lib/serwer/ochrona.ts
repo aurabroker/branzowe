@@ -6,9 +6,9 @@ import { BAZA_URL } from '$lib/adres';
  *
  * Formularz wniosku wysyła maila na adres podany przez zgłaszającego, więc bez
  * ograniczeń każdy skrypt mógł rozsyłać wiadomości z naszej domeny i zapełniać
- * bazę. Dwie warstwy: limiter Cloudflare (okno 60 s, na IP i na adresata)
- * oraz limit dobowy liczony w bazie, który działa także wtedy, gdy ruch
- * przychodzi z wielu adresów IP.
+ * bazę. Dwie warstwy: limiter Cloudflare (okno 60 s, na IP i na adresata;
+ * tylko tam, gdzie platforma daje binding) oraz limit dobowy liczony w bazie,
+ * który działa wszędzie i także wtedy, gdy ruch przychodzi z wielu adresów IP.
  */
 
 /** Binding Workers Rate Limiting (wrangler.jsonc → ratelimits). */
@@ -57,11 +57,15 @@ export function kluczIp(request: Request): string {
 }
 
 /**
- * Czy żądanie mieści się w limicie. Awaria samego limitera nie blokuje
- * formularza — utrata wniosku kosztuje więcej, a limit dobowy w bazie działa
- * niezależnie.
+ * Czy żądanie mieści się w limicie.
+ *
+ * Limiter jest opcjonalny: binding istnieje tylko w Workerze (wrangler.jsonc),
+ * a projekt Cloudflare Pages, z którego serwowana jest produkcja, go nie ma.
+ * Tam zostaje limit dobowy w bazie. Awaria samego limitera też nie blokuje
+ * formularza — utrata wniosku kosztuje więcej niż chwilowy brak limitu.
  */
-export async function wLimicie(limiter: Limiter, klucz: string): Promise<boolean> {
+export async function wLimicie(limiter: Limiter | undefined, klucz: string): Promise<boolean> {
+	if (!limiter) return true;
 	try {
 		return (await limiter.limit({ key: klucz })).success;
 	} catch (e) {

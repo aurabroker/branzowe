@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
 	zaufanePochodzenie,
 	zObcejStrony,
@@ -97,6 +97,16 @@ describe('wLimicie', () => {
 
 	it('blokuje, gdy limiter mówi, że limit przekroczony', async () => {
 		expect(await wLimicie(limiter(async () => ({ success: false })), 'k')).toBe(false);
+	});
+
+	it('przepuszcza bez zgłaszania błędu, gdy platforma nie daje limitera (Cloudflare Pages)', async () => {
+		const blad = vi.spyOn(console, 'error').mockImplementation(() => {});
+		try {
+			expect(await wLimicie(undefined, 'k')).toBe(true);
+			expect(blad).not.toHaveBeenCalled();
+		} finally {
+			blad.mockRestore();
+		}
 	});
 
 	it('przepuszcza przy awarii samego limitera — drugą linią jest limit dobowy w bazie', async () => {

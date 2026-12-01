@@ -9,10 +9,13 @@ declare global {
 				MAIL_OPIEKUN: string;
 				GUS_API_KEY: string;
 				ASSETS: { fetch: typeof fetch };
-				/** Workers Rate Limiting — wrangler.jsonc → ratelimits */
-				LIMIT_WNIOSKI_IP: import('$lib/serwer/ochrona').Limiter;
-				LIMIT_WNIOSKI_ADRESAT: import('$lib/serwer/ochrona').Limiter;
-				LIMIT_GUS_IP: import('$lib/serwer/ochrona').Limiter;
+				/**
+				 * Workers Rate Limiting — wrangler.jsonc → ratelimits. Opcjonalne:
+				 * projekt Cloudflare Pages (produkcja) tych bindingów nie ma.
+				 */
+				LIMIT_WNIOSKI_IP?: import('$lib/serwer/ochrona').Limiter;
+				LIMIT_WNIOSKI_ADRESAT?: import('$lib/serwer/ochrona').Limiter;
+				LIMIT_GUS_IP?: import('$lib/serwer/ochrona').Limiter;
 			};
 			caches: CacheStorage & { default: Cache };
 		}

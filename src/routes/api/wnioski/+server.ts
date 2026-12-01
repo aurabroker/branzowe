@@ -83,11 +83,6 @@ async function zalacznikiMaila(
 export const POST: RequestHandler = async ({ request, platform, fetch, url }) => {
 	const env = platform?.env;
 	if (!env?.SUPABASE_URL) error(503, 'Backend nieskonfigurowany');
-	// Brak limitera to błąd wdrożenia, a nie powód, żeby przyjmować wnioski bez ochrony.
-	if (!env.LIMIT_WNIOSKI_IP || !env.LIMIT_WNIOSKI_ADRESAT) {
-		console.error('wnioski: brak bindingów LIMIT_WNIOSKI_* — endpoint zablokowany');
-		error(503, 'Backend nieskonfigurowany');
-	}
 
 	if (!zaufanePochodzenie(request, url)) {
 		error(403, 'Wniosek można wysłać tylko z formularza na stronie');
