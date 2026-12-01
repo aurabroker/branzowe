@@ -10,7 +10,17 @@
 	},
 	"observability": {
 		"enabled": true
-	}
+	},
+	// Adresy podglądu wyłączone: pod nimi zostawały uruchamialne stare wersje
+	// kodu (z tymi samymi sekretami), także sprzed poprawek bezpieczeństwa.
+	"preview_urls": false,
+	// Limity na publicznych endpointach (okno 60 s). Identyfikatory przestrzeni
+	// są wspólne dla całego konta Cloudflare — 2001–2003 należą do tego Workera.
+	"ratelimits": [
+		{ "name": "LIMIT_WNIOSKI_IP", "namespace_id": "2001", "simple": { "limit": 5, "period": 60 } },
+		{ "name": "LIMIT_WNIOSKI_ADRESAT", "namespace_id": "2002", "simple": { "limit": 2, "period": 60 } },
+		{ "name": "LIMIT_GUS_IP", "namespace_id": "2003", "simple": { "limit": 20, "period": 60 } }
+	]
 	// Sekrety (wrangler secret put …): SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
 	// RESEND_API_KEY, MAIL_OD, MAIL_OPIEKUN, GUS_API_KEY
 }

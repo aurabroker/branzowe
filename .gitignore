@@ -8,3 +8,6 @@ dist/
 !.env.example
 static/dane/owu/
 vite.config.ts.timestamp-*
+
+# lokalne sekrety wranglera
+.dev.vars

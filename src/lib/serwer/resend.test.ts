@@ -1,0 +1,74 @@
+import { describe, it, expect } from 'vitest';
+import produkty from '$lib/dane/produkty.json';
+import type { Produkty } from '$lib/domena/typy';
+import { wyliczSkladke } from '$lib/domena/skladka';
+import { mailDoKlienta, mailDoOpiekuna, type DaneMaila } from './resend';
+
+const db = produkty as unknown as Produkty;
+
+/** Dane maila w kształcie, jaki buduje endpoint — z prawdziwym wyliczeniem z cennika. */
+const bazowe = (nadpisz: Partial<DaneMaila> = {}): DaneMaila => ({
+	nrWniosku: 'EZB-2026-000123',
+	branzaNazwa: db.branze[0].nazwa,
+	wariant: 0,
+	liczbaOsob: 4,
+	kompletny: true,
+	firmaNazwa: 'Gabinet sp. z o.o.',
+	nip: '5252248481',
+	email: 'anna@example.com',
+	imie: 'Anna Nowak',
+	telefon: '+48 123 456 789',
+	wyliczenie: wyliczSkladke(db, db.branze[0].slug, 0, { medi: [], gd: false, pakiety: {} }, 4, 0.5),
+	adopcja: 0.5,
+	bazaUrl: 'https://ergo.auraexpert.pl',
+	...nadpisz
+});
+
+describe('maile wniosku — dane z formularza nie są HTML-em', () => {
+	it('mail do klienta nie przenosi linku wstrzykniętego w nazwę firmy', () => {
+		const { html } = mailDoKlienta(
+			bazowe({ firmaNazwa: '<a href="https://zly.example/login">Zaloguj się do panelu</a>' })
+		);
+		expect(html).not.toContain('<a href="https://zly.example');
+		expect(html).toContain('&lt;a href=&quot;https://zly.example/login&quot;&gt;');
+	});
+
+	it('mail do klienta nie przenosi znacznika wstrzykniętego w imię', () => {
+		const { html } = mailDoKlienta(bazowe({ imie: '<img src=x onerror=alert(1)>' }));
+		expect(html).not.toContain('<img src=x');
+		expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+	});
+
+	it('mail do klienta nie przenosi znacznika wstrzykniętego w NIP', () => {
+		const { html } = mailDoKlienta(bazowe({ nip: '<b>pilne</b>5252248481' }));
+		expect(html).not.toContain('<b>pilne</b>');
+	});
+
+	it('mail do opiekuna nie przenosi znaczników z nazwy firmy, imienia i telefonu', () => {
+		const { html } = mailDoOpiekuna(
+			bazowe({
+				firmaNazwa: '<a href="https://zly.example/crm">Zaloguj do CRM</a>',
+				imie: '<script>alert(1)</script>',
+				telefon: '<i>123</i>'
+			})
+		);
+		expect(html).not.toContain('<a href="https://zly.example');
+		expect(html).not.toContain('<script>');
+		expect(html).not.toContain('<i>123</i>');
+	});
+
+	it('mail do opiekuna nie pozwala adresowi e-mail wyjść z atrybutu href', () => {
+		const { html } = mailDoOpiekuna(bazowe({ email: 'a"><script>alert(1)</script>@x.pl' }));
+		expect(html).not.toContain('"><script>');
+	});
+
+	it('zwykła nazwa z ampersandem i cudzysłowem trafia do maila zakodowana, nie ucięta', () => {
+		const { html } = mailDoKlienta(bazowe({ firmaNazwa: 'Jan & Syn "BUD" sp. z o.o.' }));
+		expect(html).toContain('Jan &amp; Syn &quot;BUD&quot; sp. z o.o.');
+	});
+
+	it('temat maila do opiekuna jest jedną linią, nawet gdy nazwa firmy zawiera znaki nowej linii', () => {
+		const { subject } = mailDoOpiekuna(bazowe({ firmaNazwa: 'ACME\r\nBcc: obcy@zly.example' }));
+		expect(subject).not.toMatch(/[\r\n]/);
+	});
+});

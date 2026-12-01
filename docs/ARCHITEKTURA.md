@@ -212,6 +212,21 @@ leniwie. Zysk: SEO, szybki first paint, zero martwego JS.
 | `RESEND_API_KEY` | wysyłka maili |
 | `GUS_API_KEY` | API REGON |
 
+Ochrona publicznych endpointów (`src/lib/serwer/ochrona.ts`, bindingi w `wrangler.jsonc`):
+
+| Binding / mechanizm | Limit | Po co |
+|---|---|---|
+| `LIMIT_WNIOSKI_IP` | 5 / 60 s na IP | `POST /api/wnioski` — jeden klient nie zasypie formularza |
+| `LIMIT_WNIOSKI_ADRESAT` | 2 / 60 s na skrzynkę | mail potwierdzający idzie na adres z formularza |
+| `LIMIT_GUS_IP` | 20 / 60 s na IP | `GET /api/gus` — nie da się odpytywać rejestru na nasz klucz bez końca |
+| limit dobowy w bazie | 3 na e-mail, 5 na NIP, 60 łącznie | działa także przy ruchu z wielu IP |
+
+`POST /api/wnioski` przyjmuje żądania tylko z własnej strony (nagłówek `Origin`),
+do 32 kB. Wartości z formularza trafiają do maili wyłącznie przez `esc()`
+(`src/lib/serwer/html.ts`), a schemat (`src/lib/serwer/schemat-wniosku.ts`)
+odrzuca znaczniki i adresy stron w polach tekstowych. Brak bindingów limitera
+blokuje endpoint (503) — to błąd wdrożenia, nie tryb awaryjny.
+
 - Deploy: Cloudflare Workers przez `wrangler deploy` z GitHub Actions
   (build → `svelte-kit build` → deploy); podgląd PR przez `wrangler versions upload`.
 - Migracje: `supabase db push` z CI albo ręcznie na starcie (v1).

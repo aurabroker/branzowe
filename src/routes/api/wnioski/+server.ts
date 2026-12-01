@@ -1,82 +1,31 @@
 import { json, error } from '@sveltejs/kit';
-import { z } from 'zod';
 import type { RequestHandler } from './$types';
-import produkty from '$lib/dane/produkty.json';
-import type { Produkty, WariantIdx } from '$lib/domena/typy';
+import type { WariantIdx } from '$lib/domena/typy';
 import { wyliczSkladke } from '$lib/domena/skladka';
-import { nipPoprawny } from '$lib/domena/nip';
 import { KODY_WYMAGANE } from '$lib/domena/zgody';
 import { zawieraPesel } from '$lib/domena/rodo';
 import { supabaseAdmin } from '$lib/serwer/supabase';
 import { wyslijMaile } from '$lib/serwer/resend';
+import { db, CENNIK_WERSJA, schematWniosku } from '$lib/serwer/schemat-wniosku';
+import {
+	czytajJsonZLimitem,
+	kluczAdresata,
+	kluczIp,
+	ocenLimityDobowe,
+	policzDobowe,
+	wLimicie,
+	zaufanePochodzenie
+} from '$lib/serwer/ochrona';
 
-const db = produkty as unknown as Produkty;
-const CENNIK_WERSJA = 'branze-2607';
+/** Największy prawidłowy wniosek (200 pozycji struktury) ma kilka kB; reszta to nadużycie. */
+const MAX_CIALO_BAJTOW = 32 * 1024;
 
-const RokNajstarszy = 1940;
-const RokNajmlodszy = new Date().getFullYear() - 10;
-
-const schemat = z.object({
-	branza: z.string().refine((s) => db.branze.some((b) => b.slug === s), 'nieznana branża'),
-	wariant: z.number().int().min(0).max(2),
-	rozszerzenia: z.object({
-		medi: z.array(z.string().refine((s) => db.mediopieka.some((m) => m.slug === s))).max(10),
-		gd: z.boolean(),
-		pakiety: z.record(
-			z.string().refine((s) => db.pakiety_dodatkowe.some((p) => p.slug === s)),
-			z.number().int().min(0).max(2)
-		)
-	}),
-	zalozona_adopcja: z.number().min(0).max(1),
-	liczba_osob: z.number().int().min(2).max(100),
-	// agregat rocznik × płeć — jedyny dopuszczalny kształt danych o zespole
-	struktura: z
-		.array(
-			z.object({
-				rok: z.number().int().min(RokNajstarszy).max(RokNajmlodszy),
-				plec: z.enum(['K', 'M']),
-				liczba: z.number().int().min(1).max(100)
-			})
-		)
-		.max(200)
-		.nullable(),
-	firma: z.object({
-		nip: z.string().refine(nipPoprawny, 'błędny NIP'),
-		nazwa: z.string().min(3).max(300),
-		regon: z.string().max(20).optional(),
-		adres: z.string().max(300).optional(),
-		pkd_kod: z.string().max(10).optional(),
-		pkd_opis: z.string().max(300).optional(),
-		data_zawieszenia: z.string().max(10).optional(),
-		zrodlo: z.enum(['gus', 'recznie'])
-	}),
-	kontakt: z.object({
-		imie: z.string().min(3).max(120),
-		stanowisko: z.string().max(120).optional().default(''),
-		email: z.string().email().max(200),
-		telefon: z.string().min(9).max(20),
-		start: z.string().max(10).optional().default('')
-	}),
-	zgody: z.record(z.string(), z.object({ wersja: z.string().max(20) })),
-	skladka_klienta: z.object({ min: z.number(), max: z.number(), szacunek: z.number() }),
-	// atrybucja kampanii — pole opcjonalne, nigdy nie blokuje przyjęcia wniosku
-	zrodlo_wizyty: z
-		.object({
-			utm_source: z.string().max(200).optional(),
-			utm_medium: z.string().max(200).optional(),
-			utm_campaign: z.string().max(200).optional(),
-			utm_content: z.string().max(200).optional(),
-			utm_term: z.string().max(200).optional(),
-			gclid: z.string().max(200).optional(),
-			fbclid: z.string().max(200).optional(),
-			msclkid: z.string().max(200).optional(),
-			wejscie: z.string().max(200).optional(),
-			skad: z.string().max(200).optional(),
-			ts: z.string().max(40).optional()
-		})
-		.strict()
-		.nullish()
-});
+const ZA_CZESTO = 'Zbyt wiele zgłoszeń w krótkim czasie — spróbuj ponownie za minutę';
+const LIMIT_DOBOWY: Record<'email' | 'nip' | 'ogolem', string> = {
+	email: 'Z tego adresu e-mail wpłynęło już dziś kilka wniosków — skontaktuj się z nami bezpośrednio',
+	nip: 'Dla tej firmy wpłynęło już dziś kilka wniosków — skontaktuj się z nami bezpośrednio',
+	ogolem: 'Chwilowo nie przyjmujemy wniosków online — spróbuj jutro albo skontaktuj się z nami bezpośrednio'
+};
 
 /**
  * Czy błąd zapisu to „nie ma takiej kolumny"? PostgREST zwraca PGRST204, gdy
@@ -134,14 +83,23 @@ async function zalacznikiMaila(
 export const POST: RequestHandler = async ({ request, platform, fetch, url }) => {
 	const env = platform?.env;
 	if (!env?.SUPABASE_URL) error(503, 'Backend nieskonfigurowany');
+	// Brak limitera to błąd wdrożenia, a nie powód, żeby przyjmować wnioski bez ochrony.
+	if (!env.LIMIT_WNIOSKI_IP || !env.LIMIT_WNIOSKI_ADRESAT) {
+		console.error('wnioski: brak bindingów LIMIT_WNIOSKI_* — endpoint zablokowany');
+		error(503, 'Backend nieskonfigurowany');
+	}
 
-	let cialo: unknown;
-	try {
-		cialo = await request.json();
-	} catch {
+	if (!zaufanePochodzenie(request, url)) {
+		error(403, 'Wniosek można wysłać tylko z formularza na stronie');
+	}
+	if (!(await wLimicie(env.LIMIT_WNIOSKI_IP, `ip:${kluczIp(request)}`))) error(429, ZA_CZESTO);
+
+	const odczyt = await czytajJsonZLimitem(request, MAX_CIALO_BAJTOW);
+	if (!odczyt.ok) {
+		if (odczyt.powod === 'za-duze') error(413, 'Zbyt duże żądanie');
 		error(400, 'Nieprawidłowy JSON');
 	}
-	const wynik = schemat.safeParse(cialo);
+	const wynik = schematWniosku.safeParse(odczyt.dane);
 	if (!wynik.success) error(422, `Walidacja: ${wynik.error.issues[0]?.message ?? 'błąd danych'}`);
 	const dane = wynik.data;
 
@@ -179,7 +137,22 @@ export const POST: RequestHandler = async ({ request, platform, fetch, url }) =>
 		);
 	}
 
+	// Mail idzie na adres podany w formularzu — limit na adresata zamyka drogę
+	// do zasypywania cudzej skrzynki; limit dobowy działa też przy wielu IP.
+	if (
+		!(await wLimicie(env.LIMIT_WNIOSKI_ADRESAT, `mail:${kluczAdresata(dane.kontakt.email)}`))
+	) {
+		error(429, ZA_CZESTO);
+	}
 	const supabase = supabaseAdmin(env);
+	const wyczerpany = ocenLimityDobowe(
+		await policzDobowe(supabase, dane.kontakt.email, dane.firma.nip)
+	);
+	if (wyczerpany) {
+		console.error('wnioski: wyczerpany limit dobowy:', wyczerpany);
+		error(429, LIMIT_DOBOWY[wyczerpany]);
+	}
+
 	const wiersz = {
 		cennik_wersja: CENNIK_WERSJA,
 		branza: dane.branza,

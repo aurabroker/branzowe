@@ -2,20 +2,31 @@ import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { nipPoprawny, czystyNip } from '$lib/domena/nip';
 import { szukajPoNip, GusBrakFirmy, GusAwaria } from '$lib/serwer/gus';
+import { kluczIp, wLimicie, zObcejStrony } from '$lib/serwer/ochrona';
 
 const CACHE_TTL_S = 86400; // NIP-y powtarzają się przy powrotach do formularza
 
-export const GET: RequestHandler = async ({ url, platform }) => {
+export const GET: RequestHandler = async ({ url, platform, request }) => {
+	// Endpoint służy wyłącznie kreatorowi — obca strona nie ma po co go wołać.
+	if (zObcejStrony(request)) error(403, 'Zapytanie spoza serwisu');
 	const nip = czystyNip(url.searchParams.get('nip') ?? '');
 	if (!nipPoprawny(nip)) error(400, 'Nieprawidłowy NIP');
 	const klucz = platform?.env?.GUS_API_KEY;
-	if (!klucz) error(503, 'Brak konfiguracji API REGON');
+	const limiter = platform?.env?.LIMIT_GUS_IP;
+	if (!klucz || !limiter) error(503, 'Brak konfiguracji API REGON');
 
 	const cache = platform?.caches?.default;
 	const kluczCache = new Request(`https://cache.internal/gus/${nip}`);
 	if (cache) {
 		const trafienie = await cache.match(kluczCache);
 		if (trafienie) return trafienie;
+	}
+
+	// Limit dopiero po pamięci podręcznej: powtórne pytanie o ten sam NIP nie
+	// obciąża GUS, więc nie zużywa limitu. Bez niego każdy mógł bez końca
+	// odpytywać rejestr na nasz klucz.
+	if (!(await wLimicie(limiter, `ip:${kluczIp(request)}`))) {
+		error(429, 'Zbyt wiele zapytań — spróbuj ponownie za minutę');
 	}
 
 	try {

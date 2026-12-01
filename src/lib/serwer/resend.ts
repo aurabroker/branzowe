@@ -1,6 +1,7 @@
 import { Resend } from 'resend';
 import type { Produkty } from '$lib/domena/typy';
 import { formatujZl, RZYMSKIE, type Wyliczenie } from '$lib/domena/skladka';
+import { esc, jednaLinia } from './html';
 
 export interface DaneMaila {
 	nrWniosku: string;
@@ -27,9 +28,9 @@ EZwB 01/25, MA 01/25, GD-GZ 01/25. Ubezpieczyciel: Sopockie Towarzystwo Ubezpiec
 
 function wierszeSkladki(d: DaneMaila): string {
 	const w = d.wyliczenie;
-	let h = `<tr><td style="padding:6px 0;color:#4a4a4a">Pakiet główny (${d.branzaNazwa} · Wariant ${RZYMSKIE[d.wariant]}) × ${d.liczbaOsob} os.</td><td align="right"><b>${formatujZl(w.min)} / mies.</b></td></tr>`;
+	let h = `<tr><td style="padding:6px 0;color:#4a4a4a">Pakiet główny (${esc(d.branzaNazwa)} · Wariant ${RZYMSKIE[d.wariant]}) × ${d.liczbaOsob} os.</td><td align="right"><b>${formatujZl(w.min)} / mies.</b></td></tr>`;
 	for (const o of w.opcje) {
-		h += `<tr><td style="padding:6px 0;color:#4a4a4a">${o.nazwa}</td><td align="right">${formatujZl(o.skladka)} / os.</td></tr>`;
+		h += `<tr><td style="padding:6px 0;color:#4a4a4a">${esc(o.nazwa)}</td><td align="right">${formatujZl(o.skladka)} / os.</td></tr>`;
 	}
 	if (w.opcje.length) {
 		h += `<tr><td style="padding:6px 0;color:#4a4a4a">Szacunek przy ${Math.round(d.adopcja * 100)}% adopcji rozszerzeń</td><td align="right"><b>≈ ${formatujZl(w.szacunek)} / mies.</b></td></tr>
@@ -40,7 +41,7 @@ function wierszeSkladki(d: DaneMaila): string {
 
 /** Sekcja z linkami do Kart Produktu (PDF) oraz do zakładki Dokumenty z OWU. */
 function dokumentyProduktowe(baza: string): string {
-	const b = baza.replace(/\/$/, '');
+	const b = esc(baza.replace(/\/$/, ''));
 	return `<p style="font-size:14px;margin-top:20px"><b>Dokumenty produktowe</b></p>
 <p style="font-size:14px;line-height:1.7">Karty Produktu (PDF):
 <a href="${b}/dokumenty/karta-produktu-ergo-zycie-w-biznesie.pdf" style="color:#C11F31">ERGO Życie w Biznesie</a> ·
@@ -52,13 +53,13 @@ Pełne Ogólne Warunki Ubezpieczenia (OWU) znajdziesz w zakładce
 
 export function mailDoKlienta(d: DaneMaila): { subject: string; html: string } {
 	return {
-		subject: `Wniosek ${d.nrWniosku} przyjęty — ERGO Życie w Biznesie`,
+		subject: jednaLinia(`Wniosek ${d.nrWniosku} przyjęty — ERGO Życie w Biznesie`),
 		html: `<div style="font-family:Roboto,Arial,sans-serif;max-width:640px;margin:0 auto;color:#1a1a1a">
 <div style="border-bottom:3px solid #C11F31;padding:18px 0"><b style="color:#C11F31;font-size:22px">ERGO</b> <span style="letter-spacing:2px;color:#4a4a4a">HESTIA</span></div>
-<h2 style="font-weight:900">Dziękujemy — wniosek ${d.nrWniosku} jest u nas</h2>
-<p>Dzień dobry${d.imie ? ` ${d.imie}` : ''},</p>
+<h2 style="font-weight:900">Dziękujemy — wniosek ${esc(d.nrWniosku)} jest u nas</h2>
+<p>Dzień dobry${d.imie ? ` ${esc(d.imie)}` : ''},</p>
 <p>przyjęliśmy wniosek o grupowe ubezpieczenie na życie <b>ERGO Życie w Biznesie</b> dla firmy
-<b>${d.firmaNazwa}</b> (NIP ${d.nip}). Opiekun odezwie się w ciągu jednego dnia roboczego.</p>
+<b>${esc(d.firmaNazwa)}</b> (NIP ${esc(d.nip)}). Opiekun odezwie się w ciągu jednego dnia roboczego.</p>
 <table width="100%" style="border-top:1px solid #dedede;border-bottom:1px solid #dedede;font-size:14px">${wierszeSkladki(d)}</table>
 ${
 	d.kompletny
@@ -76,17 +77,19 @@ ${stopka}</div>`
 
 export function mailDoOpiekuna(d: DaneMaila): { subject: string; html: string } {
 	return {
-		subject: `Nowy wniosek ${d.nrWniosku}: ${d.firmaNazwa} (${d.branzaNazwa}, ${d.liczbaOsob} os.)`,
+		subject: jednaLinia(
+			`Nowy wniosek ${d.nrWniosku}: ${d.firmaNazwa} (${d.branzaNazwa}, ${d.liczbaOsob} os.)`
+		),
 		html: `<div style="font-family:Roboto,Arial,sans-serif;max-width:640px;color:#1a1a1a">
-<h2>Nowy wniosek ${d.nrWniosku}</h2>
+<h2>Nowy wniosek ${esc(d.nrWniosku)}</h2>
 <table style="font-size:14px">
-<tr><td style="padding:4px 16px 4px 0;color:#4a4a4a">Firma</td><td><b>${d.firmaNazwa}</b> · NIP ${d.nip}</td></tr>
-<tr><td style="padding:4px 16px 4px 0;color:#4a4a4a">Program</td><td>${d.branzaNazwa} · Wariant ${RZYMSKIE[d.wariant]}</td></tr>
+<tr><td style="padding:4px 16px 4px 0;color:#4a4a4a">Firma</td><td><b>${esc(d.firmaNazwa)}</b> · NIP ${esc(d.nip)}</td></tr>
+<tr><td style="padding:4px 16px 4px 0;color:#4a4a4a">Program</td><td>${esc(d.branzaNazwa)} · Wariant ${RZYMSKIE[d.wariant]}</td></tr>
 <tr><td style="padding:4px 16px 4px 0;color:#4a4a4a">Osób</td><td>${d.liczbaOsob}</td></tr>
 <tr><td style="padding:4px 16px 4px 0;color:#4a4a4a">Struktura wiekowa</td><td>${d.kompletny ? 'podana w kreatorze (wniosek kompletny)' : 'BRAK — klient odeśle arkusz'}</td></tr>
 <tr><td style="padding:4px 16px 4px 0;color:#4a4a4a">Koszt pewny</td><td>${formatujZl(d.wyliczenie.min)} / mies.</td></tr>
 <tr><td style="padding:4px 16px 4px 0;color:#4a4a4a">Widełki</td><td>${formatujZl(d.wyliczenie.min)} – ${formatujZl(d.wyliczenie.max)} / mies.</td></tr>
-<tr><td style="padding:4px 16px 4px 0;color:#4a4a4a">Kontakt</td><td>${d.imie} · <a href="mailto:${d.email}">${d.email}</a> · ${d.telefon}</td></tr>
+<tr><td style="padding:4px 16px 4px 0;color:#4a4a4a">Kontakt</td><td>${esc(d.imie)} · <a href="mailto:${esc(d.email)}">${esc(d.email)}</a> · ${esc(d.telefon)}</td></tr>
 </table></div>`
 	};
 }
