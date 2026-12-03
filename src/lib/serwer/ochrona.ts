@@ -7,8 +7,8 @@ import { BAZA_URL } from '$lib/adres';
  * Formularz wniosku wysyła maila na adres podany przez zgłaszającego, więc bez
  * ograniczeń każdy skrypt mógł rozsyłać wiadomości z naszej domeny i zapełniać
  * bazę. Dwie warstwy: limiter Cloudflare (okno 60 s, na IP i na adresata;
- * tylko tam, gdzie platforma daje binding) oraz limit dobowy liczony w bazie,
- * który działa wszędzie i także wtedy, gdy ruch przychodzi z wielu adresów IP.
+ * tylko tam, gdzie platforma daje binding) oraz limity liczone w bazie, które
+ * działają wszędzie (patrz LIMITY).
  */
 
 /** Binding Workers Rate Limiting (wrangler.jsonc → ratelimits). */
@@ -77,93 +77,115 @@ export async function wLimicie(limiter: Limiter | undefined, klucz: string): Pro
 }
 
 /**
- * Limity w oknie 24 godzin.
- * - email, nip: kolejny wniosek na ten sam adres / NIP jest odrzucany;
- * - ogolemBezMaila: powyżej tego progu wniosek jest przyjmowany, ale nie
- *   wysyłamy maila do zgłaszającego — formularz nie służy wtedy do
- *   rozsyłania wiadomości na cudze adresy, a prawdziwy klient nie traci wniosku;
- * - ogolemBlokada: twardy limit chroniący bazę wspólną z CRM przed zalaniem.
+ * Limity liczone w bazie — działają także na Cloudflare Pages, gdzie nie ma
+ * limiterów Workers. Żaden nie opiera się na adresie e-mail jako dowodzie
+ * tożsamości, bo ten wpisuje sam zgłaszający.
+ * - ipNaGodzine: kolejny wniosek z tego samego adresu IP (IPv6: /64) w ciągu
+ *   godziny jest odrzucany;
+ * - emailBezMaila, nipBezMaila, ogolemBezMaila: powyżej progu (24 h) wniosek
+ *   jest przyjmowany, ale bez maila do zgłaszającego — formularz nie rozsyła
+ *   wtedy wiadomości na cudze adresy, a prawdziwy klient nie traci wniosku;
+ * - ogolemBlokada: twardy limit chroniący bazę wspólną z CRM przed zalaniem;
+ *   przy limicie na IP jego wyczerpanie wymaga wielu adresów IP.
  * Dotychczasowy ruch to najwyżej 2 wnioski na dobę.
  */
-export const LIMITY_DOBOWE = {
-	email: 3,
-	nip: 5,
+export const LIMITY = {
+	ipNaGodzine: 5,
+	emailBezMaila: 3,
+	nipBezMaila: 5,
 	ogolemBezMaila: 60,
 	ogolemBlokada: 300
 } as const;
 
-/** Domeny właściciela: agenci i testy wewnętrzne nie podlegają limitom na e-mail i NIP. */
-export const DOMENY_WLASCICIELA = [
-	'auraexpert.pl',
-	'auraconsulting.pl',
-	'utratadochodu.pl',
-	'utratadochodu.com',
-	'beautypolisa.eu',
-	'grupowe.pro',
-	'gwarancje.pro',
-	'idzik.org.pl'
-] as const;
-
-export function zDomenyWlasciciela(email: string): boolean {
-	const domena = email.trim().toLowerCase().split('@').pop() ?? '';
-	return DOMENY_WLASCICIELA.some((d) => domena === d || domena.endsWith('.' + d));
-}
-
 export interface Liczniki {
+	/** wnioski w ostatnich 24 h */
 	ogolem: number | null;
+	/** wnioski na ten adres e-mail w ostatnich 24 h */
 	email: number | null;
+	/** wnioski na ten NIP w ostatnich 24 h */
 	nip: number | null;
+	/** wnioski z tego adresu IP w ostatniej godzinie */
+	ip: number | null;
 }
 
 export interface OcenaLimitow {
 	/** wyczerpany limit, który blokuje wniosek; null — wniosek przyjmujemy */
-	blokada: 'email' | 'nip' | 'ogolem' | null;
+	blokada: 'ip' | 'ogolem' | null;
 	/** czy wysłać mail potwierdzający na adres podany w formularzu */
 	mailDoKlienta: boolean;
 }
 
-/** Ocena limitów dobowych. Brak liczników (awaria bazy) niczego nie blokuje. */
-export function ocenLimityDobowe(l: Liczniki, email: string): OcenaLimitow {
-	const wewnetrzny = zDomenyWlasciciela(email);
-	if (l.ogolem !== null && l.ogolem >= LIMITY_DOBOWE.ogolemBlokada) {
-		return { blokada: 'ogolem', mailDoKlienta: false };
-	}
-	if (!wewnetrzny && l.email !== null && l.email >= LIMITY_DOBOWE.email) {
-		return { blokada: 'email', mailDoKlienta: false };
-	}
-	if (!wewnetrzny && l.nip !== null && l.nip >= LIMITY_DOBOWE.nip) {
-		return { blokada: 'nip', mailDoKlienta: false };
-	}
-	const mailDoKlienta = l.ogolem === null || l.ogolem < LIMITY_DOBOWE.ogolemBezMaila;
+const ponad = (n: number | null, prog: number) => n !== null && n >= prog;
+
+/** Ocena limitów. Brak liczników (awaria bazy) niczego nie blokuje. */
+export function ocenLimityDobowe(l: Liczniki): OcenaLimitow {
+	if (ponad(l.ip, LIMITY.ipNaGodzine)) return { blokada: 'ip', mailDoKlienta: false };
+	if (ponad(l.ogolem, LIMITY.ogolemBlokada)) return { blokada: 'ogolem', mailDoKlienta: false };
+	const mailDoKlienta = !(
+		ponad(l.ogolem, LIMITY.ogolemBezMaila) ||
+		ponad(l.email, LIMITY.emailBezMaila) ||
+		ponad(l.nip, LIMITY.nipBezMaila)
+	);
 	return { blokada: null, mailDoKlienta };
 }
 
-/** Liczniki wniosków z ostatnich 24 godzin. Błąd odczytu daje null, nie wyjątek. */
-export async function policzDobowe(
+/**
+ * Skrót adresu IP do zapisania w bazie (HMAC-SHA-256 z kluczem serwera).
+ * Adres IP to dana osobowa: w bazie nie ma go w postaci jawnej, a bez klucza
+ * skrótu nie da się odwrócić przez sprawdzenie wszystkich adresów.
+ */
+export async function skrotIp(ip: string, klucz: string): Promise<string> {
+	const k = await crypto.subtle.importKey(
+		'raw',
+		new TextEncoder().encode(klucz),
+		{ name: 'HMAC', hash: 'SHA-256' },
+		false,
+		['sign']
+	);
+	const podpis = await crypto.subtle.sign('HMAC', k, new TextEncoder().encode('ip:' + ip));
+	return [...new Uint8Array(podpis)]
+		.map((b) => b.toString(16).padStart(2, '0'))
+		.join('')
+		.slice(0, 32);
+}
+
+/** Liczniki do oceny limitów. Błąd odczytu daje null, nie wyjątek. */
+export async function policzLiczniki(
 	supabase: SupabaseClient,
 	email: string,
-	nip: string
+	nip: string,
+	ipSkrot: string
 ): Promise<Liczniki> {
-	const od = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-	const licz = async (filtr?: [kolumna: string, wartosc: string]): Promise<number | null> => {
+	const teraz = Date.now();
+	const doba = new Date(teraz - 24 * 60 * 60 * 1000).toISOString();
+	const godzina = new Date(teraz - 60 * 60 * 1000).toISOString();
+	const licz = async (
+		tabela: string,
+		od: string,
+		filtry: [kolumna: string, wartosc: string][]
+	): Promise<number | null> => {
 		let zapytanie = supabase
-			.from('ezb_wnioski')
+			.from(tabela)
 			.select('id', { count: 'exact', head: true })
 			.gte('utworzono', od);
-		if (filtr) zapytanie = zapytanie.eq(filtr[0], filtr[1]);
+		for (const [kolumna, wartosc] of filtry) zapytanie = zapytanie.eq(kolumna, wartosc);
 		const { count, error: blad } = await zapytanie;
 		if (blad) {
-			console.error('limit dobowy — odczyt licznika:', blad.message);
+			console.error('limit — odczyt licznika:', tabela, blad.message);
 			return null;
 		}
 		return count ?? null;
 	};
-	const [ogolem, naEmail, naNip] = await Promise.all([
-		licz(),
-		licz(['kontakt->>email', email]),
-		licz(['firma->>nip', nip])
+	const [ogolem, naEmail, naNip, naIp] = await Promise.all([
+		licz('ezb_wnioski', doba, []),
+		licz('ezb_wnioski', doba, [['kontakt->>email', email]]),
+		licz('ezb_wnioski', doba, [['firma->>nip', nip]]),
+		licz('ezb_zdarzenia', godzina, [
+			['typ', 'wyslano'],
+			['dane->>ip', ipSkrot]
+		])
 	]);
-	return { ogolem, email: naEmail, nip: naNip };
+	return { ogolem, email: naEmail, nip: naNip, ip: naIp };
 }
 
 export type OdczytJson = { ok: true; dane: unknown } | { ok: false; powod: 'za-duze' | 'zly-json' };

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { wyliczSkladke } from '$lib/domena/skladka';
 import { ZGODY } from '$lib/domena/zgody';
-import { db, schematWniosku } from './schemat-wniosku';
+import { db, schematWniosku, komunikatWalidacji } from './schemat-wniosku';
 
 /** Payload dokładnie w kształcie, jaki wysyła kreator (Krok6Zgody.svelte). */
 function bazowy() {
@@ -111,15 +111,27 @@ describe('schemat wniosku — pola tekstowe nie przenoszą znaczników ani link�
 		expect(schematWniosku.parse(p).kontakt.telefon).toBe('+48 123 456 789');
 	});
 
-	it('w telefonie zachowuje numer wewnętrzny', () => {
+	it.each([
+		['600 000 000 wew. 12', '600 000 000 wew. 12'],
+		['22 123 45 67 w. 12', '22 123 45 67 wew. 12'],
+		['+48 600 100 200 ext. 5', '+48 600 100 200 wew. 5'],
+		['+48 600 100 200#12', '+48 600 100 200 wew. 12'],
+		['600 100 200 lub 601 200 300', '600 100 200 / 601 200 300']
+	])('w telefonie „%s” zachowuje numer wewnętrzny i separator', (wejscie, oczekiwany) => {
 		const p = bazowy();
-		p.kontakt.telefon = '600 000 000 wew. 12';
-		expect(schematWniosku.parse(p).kontakt.telefon).toBe('600 000 000 wew. 12');
+		p.kontakt.telefon = wejscie;
+		expect(schematWniosku.parse(p).kontakt.telefon).toBe(oczekiwany);
 	});
 
-	it('datę startu w innym formacie zeruje zamiast odrzucać wniosek — pole jest informacyjne', () => {
+	it('datę startu w zapisie polskim zachowuje dla opiekuna', () => {
 		const p = bazowy();
 		p.kontakt.start = '01.02.2027';
+		expect(schematWniosku.parse(p).kontakt.start).toBe('01.02.2027');
+	});
+
+	it('nieczytelną datę startu zeruje zamiast odrzucać wniosek — pole jest informacyjne', () => {
+		const p = bazowy();
+		p.kontakt.start = 'od zaraz';
 		expect(schematWniosku.parse(p).kontakt.start).toBe('');
 	});
 
@@ -162,5 +174,17 @@ describe('schemat wniosku — zgody i atrybucja', () => {
 		const p = bazowy();
 		p.kontakt.email = 'Anna.Nowak@Example.COM';
 		expect(schematWniosku.parse(p).kontakt.email).toBe('anna.nowak@example.com');
+	});
+});
+
+describe('komunikatWalidacji — klient widzi, które pole poprawić', () => {
+	it('podaje polską nazwę pola', () => {
+		const p = bazowy();
+		p.kontakt.imie = 'Kliknij http://zly.example';
+		const wynik = schematWniosku.safeParse(p);
+		expect(wynik.success).toBe(false);
+		if (!wynik.success) {
+			expect(komunikatWalidacji(wynik.error)).toBe('Imię i nazwisko: pole nie może zawierać adresu strony');
+		}
 	});
 });

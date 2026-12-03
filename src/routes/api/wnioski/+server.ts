@@ -6,13 +6,14 @@ import { KODY_WYMAGANE } from '$lib/domena/zgody';
 import { zawieraPesel } from '$lib/domena/rodo';
 import { supabaseAdmin } from '$lib/serwer/supabase';
 import { wyslijMaile } from '$lib/serwer/resend';
-import { db, CENNIK_WERSJA, schematWniosku } from '$lib/serwer/schemat-wniosku';
+import { db, CENNIK_WERSJA, schematWniosku, komunikatWalidacji } from '$lib/serwer/schemat-wniosku';
 import {
 	czytajJsonZLimitem,
 	kluczAdresata,
 	kluczIp,
 	ocenLimityDobowe,
-	policzDobowe,
+	policzLiczniki,
+	skrotIp,
 	wLimicie,
 	zaufanePochodzenie
 } from '$lib/serwer/ochrona';
@@ -21,10 +22,8 @@ import {
 const MAX_CIALO_BAJTOW = 32 * 1024;
 
 const ZA_CZESTO = 'Zbyt wiele zgłoszeń w krótkim czasie — spróbuj ponownie za minutę';
-const LIMIT_DOBOWY: Record<'email' | 'nip' | 'ogolem', string> = {
-	email:
-		'Z tego adresu e-mail wpłynęło już dziś kilka wniosków. Napisz do nas: zgloszenie@auraexpert.pl',
-	nip: 'Dla tej firmy wpłynęło już dziś kilka wniosków. Napisz do nas: zgloszenie@auraexpert.pl',
+const LIMIT_DOBOWY: Record<'ip' | 'ogolem', string> = {
+	ip: 'Z tej sieci wpłynęło w ciągu godziny kilka wniosków. Spróbuj później albo napisz do nas: zgloszenie@auraexpert.pl',
 	ogolem:
 		'Chwilowo nie przyjmujemy wniosków online. Napisz do nas: zgloszenie@auraexpert.pl — odezwiemy się w ciągu dnia roboczego.'
 };
@@ -97,7 +96,7 @@ export const POST: RequestHandler = async ({ request, platform, fetch, url }) =>
 		error(400, 'Nieprawidłowy JSON');
 	}
 	const wynik = schematWniosku.safeParse(odczyt.dane);
-	if (!wynik.success) error(422, `Walidacja: ${wynik.error.issues[0]?.message ?? 'błąd danych'}`);
+	if (!wynik.success) error(422, komunikatWalidacji(wynik.error));
 	const dane = wynik.data;
 
 	if (zawieraPesel(dane)) error(422, 'Payload zawiera ciąg wyglądający jak PESEL — odrzucono');
@@ -142,9 +141,9 @@ export const POST: RequestHandler = async ({ request, platform, fetch, url }) =>
 		error(429, ZA_CZESTO);
 	}
 	const supabase = supabaseAdmin(env);
+	const ipSkrot = await skrotIp(kluczIp(request), env.SUPABASE_SERVICE_ROLE_KEY);
 	const limity = ocenLimityDobowe(
-		await policzDobowe(supabase, dane.kontakt.email, dane.firma.nip),
-		dane.kontakt.email
+		await policzLiczniki(supabase, dane.kontakt.email, dane.firma.nip, ipSkrot)
 	);
 	if (limity.blokada) {
 		console.error('wnioski: wyczerpany limit dobowy:', limity.blokada);
@@ -226,7 +225,9 @@ export const POST: RequestHandler = async ({ request, platform, fetch, url }) =>
 			dane: {
 				wniosek: wpis.id,
 				branza: dane.branza,
-				zrodlo: dane.zrodlo_wizyty ?? null
+				zrodlo: dane.zrodlo_wizyty ?? null,
+				// skrót adresu IP (HMAC) — podstawa limitu na IP, bez jawnego adresu
+				ip: ipSkrot
 			}
 		},
 		...(atrybucjaPominieta ? [{ typ: 'atrybucja_pominieta', dane: { wniosek: wpis.id } }] : []),
@@ -240,5 +241,7 @@ export const POST: RequestHandler = async ({ request, platform, fetch, url }) =>
 	];
 	await supabase.from('ezb_zdarzenia').insert(zdarzenia.map((z) => ({ ...z, sesja: wpis.id })));
 
-	return json({ nr_wniosku: wpis.nr_wniosku }, { status: 201 });
+	const mailWyslany =
+		limity.mailDoKlienta && !bledyMaili.some((b) => b.adresat === dane.kontakt.email);
+	return json({ nr_wniosku: wpis.nr_wniosku, mail_wyslany: mailWyslany }, { status: 201 });
 };

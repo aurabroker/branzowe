@@ -225,9 +225,9 @@ Ochrona publicznych endpointów (`src/lib/serwer/ochrona.ts`, bindingi w `wrangl
 | `LIMIT_WNIOSKI_IP` (tylko Worker) | 5 / 60 s na IP | `POST /api/wnioski` — jeden klient nie zasypie formularza |
 | `LIMIT_WNIOSKI_ADRESAT` (tylko Worker) | 2 / 60 s na skrzynkę | mail potwierdzający idzie na adres z formularza |
 | `LIMIT_GUS_IP` (tylko Worker) | 20 / 60 s na IP | `GET /api/gus` — nie da się odpytywać rejestru na nasz klucz bez końca |
-| limit dobowy w bazie (wszędzie) | 3 na e-mail, 5 na NIP (domeny właściciela zwolnione) | działa także przy ruchu z wielu IP |
-| próg dobowy bez maila (wszędzie) | 60 łącznie | wniosek przyjęty, ale bez maila do zgłaszającego — formularz nie rozsyła wiadomości na cudze adresy |
-| twardy limit dobowy (wszędzie) | 300 łącznie | chroni bazę wspólną z CRM przed zalaniem |
+| limit na IP w bazie (wszędzie) | 5 / godzinę na IP (IPv6: /64) | odrzuca; IP zapisany tylko jako skrót HMAC w `ezb_zdarzenia.dane.ip` |
+| progi bez maila (wszędzie) | 3 na e-mail, 5 na NIP, 60 łącznie / 24 h | wniosek przyjęty, ale bez maila do zgłaszającego; opiekun dostaje informację, żeby wysłać dokumenty ręcznie |
+| twardy limit dobowy (wszędzie) | 300 łącznie / 24 h | chroni bazę wspólną z CRM; przy limicie na IP wymaga wielu adresów IP |
 
 `POST /api/wnioski` odrzuca żądania z obcej strony (obcy `Origin` albo
 `Sec-Fetch-Site: cross-site`; brak `Origin` przepuszcza), do 32 kB. Wartości z formularza trafiają do maili wyłącznie przez `esc()`

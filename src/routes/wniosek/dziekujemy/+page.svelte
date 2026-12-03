@@ -6,6 +6,8 @@
 	const nr = $derived(page.url.searchParams.get('nr') ?? '');
 	const email = $derived(page.url.searchParams.get('email') ?? 'twój adres e-mail');
 	const kompletny = $derived(page.url.searchParams.get('kompletny') === '1');
+	// mail=0: serwer przyjął wniosek, ale nie wysłał potwierdzenia (limit wysyłki)
+	const mailWyslany = $derived(page.url.searchParams.get('mail') !== '0');
 
 	// losowanie w onMount (nie podczas SSR), by przy każdej wizycie zdjęcie było inne
 	let promo = $state<string | null>(null);
@@ -25,8 +27,13 @@
 		<div class="ic">✓</div>
 		<h2>Wniosek przyjęty</h2>
 		<p>
-			Numer <b>{nr}</b>. Kopia oferty poszła na <b>{email}</b>. Opiekun odezwie się w ciągu jednego
-			dnia roboczego.
+			Numer <b>{nr}</b>.
+			{#if mailWyslany}
+				Kopia oferty poszła na <b>{email}</b>.
+			{:else}
+				Potwierdzenia mailem tym razem nie wysłaliśmy — opiekun prześle dokumenty sam.
+			{/if}
+			Opiekun odezwie się w ciągu jednego dnia roboczego.
 		</p>
 
 		{#if kompletny}
@@ -43,7 +50,9 @@
 				<div>
 					<strong>lista-ubezpieczonych.xlsx</strong>
 					<small>
-						Arkusz struktury wiekowej jest w załączniku maila z potwierdzeniem. Wypełnij dane osób
+						Arkusz struktury wiekowej {mailWyslany
+							? 'jest w załączniku maila z potwierdzeniem'
+							: 'prześle opiekun'}. Wypełnij dane osób
 						przystępujących i odeślij odpowiedzią na tę wiadomość — każdy pracownik składa własną
 						deklarację z wyborem rozszerzeń, dopiero wtedy znamy ostateczną składkę.
 					</small>

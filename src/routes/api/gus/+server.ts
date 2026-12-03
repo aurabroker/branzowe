@@ -15,7 +15,8 @@ export const GET: RequestHandler = async ({ url, platform, request }) => {
 	if (!klucz) error(503, 'Brak konfiguracji API REGON');
 
 	const cache = platform?.caches?.default;
-	const kluczCache = new Request(`https://cache.internal/gus/${nip}`);
+	// v2: od poprawki dekodowania encji (wartoscPola) — wpisy sprzed niej miały „&amp;”
+	const kluczCache = new Request(`https://cache.internal/gus/v2/${nip}`);
 	if (cache) {
 		const trafienie = await cache.match(kluczCache);
 		if (trafienie) return trafienie;

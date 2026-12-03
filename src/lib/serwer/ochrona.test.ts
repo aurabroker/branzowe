@@ -7,7 +7,8 @@ import {
 	wLimicie,
 	ocenLimityDobowe,
 	czytajJsonZLimitem,
-	LIMITY_DOBOWE,
+	skrotIp,
+	LIMITY,
 	type Limiter
 } from './ochrona';
 
@@ -118,55 +119,62 @@ describe('wLimicie', () => {
 });
 
 describe('ocenLimityDobowe', () => {
-	const KLIENT = 'anna@example.com';
+	const zero = { ogolem: 0, email: 0, nip: 0, ip: 0 };
 	const PRZYJETY = { blokada: null, mailDoKlienta: true };
 
 	it('przepuszcza przy zwykłym ruchu i wysyła mail do klienta', () => {
-		expect(ocenLimityDobowe({ ogolem: 3, email: 0, nip: 0 }, KLIENT)).toEqual(PRZYJETY);
+		expect(ocenLimityDobowe({ ...zero, ogolem: 3 })).toEqual(PRZYJETY);
 	});
 
-	it('zatrzymuje kolejny wniosek na ten sam adres e-mail', () => {
-		const l = { ogolem: 3, email: LIMITY_DOBOWE.email, nip: 0 };
-		expect(ocenLimityDobowe(l, KLIENT).blokada).toBe('email');
+	it('blokuje kolejny wniosek z tego samego adresu IP w ciągu godziny', () => {
+		expect(ocenLimityDobowe({ ...zero, ip: LIMITY.ipNaGodzine }).blokada).toBe('ip');
 	});
 
-	it('zatrzymuje kolejny wniosek na ten sam NIP', () => {
-		const l = { ogolem: 3, email: 0, nip: LIMITY_DOBOWE.nip };
-		expect(ocenLimityDobowe(l, KLIENT).blokada).toBe('nip');
+	it('ponad limitem na e-mail przyjmuje wniosek, ale bez maila do zgłaszającego', () => {
+		expect(ocenLimityDobowe({ ...zero, email: LIMITY.emailBezMaila })).toEqual({
+			blokada: null,
+			mailDoKlienta: false
+		});
+	});
+
+	it('ponad limitem na NIP przyjmuje wniosek, ale bez maila do zgłaszającego', () => {
+		expect(ocenLimityDobowe({ ...zero, nip: LIMITY.nipBezMaila })).toEqual({
+			blokada: null,
+			mailDoKlienta: false
+		});
 	});
 
 	it('po przekroczeniu progu ogólnego przyjmuje wniosek, ale bez maila do zgłaszającego', () => {
-		const l = { ogolem: LIMITY_DOBOWE.ogolemBezMaila, email: 0, nip: 0 };
-		expect(ocenLimityDobowe(l, KLIENT)).toEqual({ blokada: null, mailDoKlienta: false });
+		expect(ocenLimityDobowe({ ...zero, ogolem: LIMITY.ogolemBezMaila })).toEqual({
+			blokada: null,
+			mailDoKlienta: false
+		});
 	});
 
 	it('zatrzymuje przyjmowanie dopiero po twardym limicie, który chroni bazę', () => {
-		const l = { ogolem: LIMITY_DOBOWE.ogolemBlokada, email: 0, nip: 0 };
-		expect(ocenLimityDobowe(l, KLIENT).blokada).toBe('ogolem');
+		expect(ocenLimityDobowe({ ...zero, ogolem: LIMITY.ogolemBlokada }).blokada).toBe('ogolem');
 	});
 
-	it('próg bez maila jest dużo niżej niż twarda blokada', () => {
-		expect(LIMITY_DOBOWE.ogolemBezMaila * 3).toBeLessThanOrEqual(LIMITY_DOBOWE.ogolemBlokada);
-	});
-
-	it('adres z domeny właściciela nie podlega limitom na e-mail i NIP — agenci i testy', () => {
-		const l = { ogolem: 3, email: 50, nip: 50 };
-		expect(ocenLimityDobowe(l, 'Agent@AuraExpert.pl')).toEqual(PRZYJETY);
-	});
-
-	it('domena tylko podobna do domeny właściciela nie jest zwolniona', () => {
-		const l = { ogolem: 3, email: 50, nip: 0 };
-		expect(ocenLimityDobowe(l, 'x@auraexpert.pl.zly.example').blokada).toBe('email');
-		expect(ocenLimityDobowe(l, 'x@zlyauraexpert.pl').blokada).toBe('email');
-	});
-
-	it('adres z domeny właściciela nadal podlega twardemu limitowi ogólnemu', () => {
-		const l = { ogolem: LIMITY_DOBOWE.ogolemBlokada, email: 0, nip: 0 };
-		expect(ocenLimityDobowe(l, 'agent@auraexpert.pl').blokada).toBe('ogolem');
+	it('twardy limit wymaga wielu adresów IP — z jednego nie da się go nabić w godzinę', () => {
+		expect(LIMITY.ogolemBlokada / LIMITY.ipNaGodzine).toBeGreaterThanOrEqual(50);
 	});
 
 	it('przepuszcza, gdy liczników nie udało się odczytać — awaria bazy nie może gubić wniosków', () => {
-		expect(ocenLimityDobowe({ ogolem: null, email: null, nip: null }, KLIENT)).toEqual(PRZYJETY);
+		expect(ocenLimityDobowe({ ogolem: null, email: null, nip: null, ip: null })).toEqual(PRZYJETY);
+	});
+});
+
+describe('skrotIp — adres IP w bazie tylko jako skrót z kluczem', () => {
+	it('daje 32 znaki szesnastkowe, ten sam dla tego samego adresu i klucza', async () => {
+		const a = await skrotIp('203.0.113.7', 'klucz');
+		expect(a).toMatch(/^[0-9a-f]{32}$/);
+		expect(await skrotIp('203.0.113.7', 'klucz')).toBe(a);
+	});
+
+	it('nie zawiera adresu i zmienia się z kluczem — bez klucza nie da się go odwrócić', async () => {
+		const a = await skrotIp('203.0.113.7', 'klucz');
+		expect(a).not.toContain('203');
+		expect(await skrotIp('203.0.113.7', 'inny-klucz')).not.toBe(a);
 	});
 });
 

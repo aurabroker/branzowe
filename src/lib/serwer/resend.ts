@@ -20,6 +20,8 @@ export interface DaneMaila {
 	bazaUrl: string;
 	/** załączniki (base64): RODO, informacja o dystrybutorze, ew. arkusz struktury */
 	zalaczniki?: { filename: string; content: string }[];
+	/** mail do klienta pominięty (limit) — opiekun musi wysłać dokumenty ręcznie */
+	bezMailaDoKlienta?: boolean;
 }
 
 const stopka = `<p style="color:#8a8a8a;font-size:12px;margin-top:28px">
@@ -51,6 +53,11 @@ Pełne Ogólne Warunki Ubezpieczenia (OWU) znajdziesz w zakładce
 <a href="${b}/dokumenty" style="color:#C11F31">Dokumenty</a>.</p>`;
 }
 
+/** Skraca tekst do max znaków, dopisując wielokropek. */
+function skroc(v: string, max: number): string {
+	return v.length > max ? v.slice(0, max - 1) + '…' : v;
+}
+
 export function mailDoKlienta(d: DaneMaila): { subject: string; html: string } {
 	return {
 		subject: jednaLinia(`Wniosek ${d.nrWniosku} przyjęty — ERGO Życie w Biznesie`),
@@ -78,10 +85,15 @@ ${stopka}</div>`
 export function mailDoOpiekuna(d: DaneMaila): { subject: string; html: string } {
 	return {
 		subject: jednaLinia(
-			`Nowy wniosek ${d.nrWniosku}: ${d.firmaNazwa} (${d.branzaNazwa}, ${d.liczbaOsob} os.)`
+			`Nowy wniosek ${d.nrWniosku}: ${skroc(jednaLinia(d.firmaNazwa), 120)} (${d.branzaNazwa}, ${d.liczbaOsob} os.)`
 		),
 		html: `<div style="font-family:Roboto,Arial,sans-serif;max-width:640px;color:#1a1a1a">
 <h2>Nowy wniosek ${esc(d.nrWniosku)}</h2>
+${
+	d.bezMailaDoKlienta
+		? `<p style="background:#FFF6E6;padding:12px 16px;font-size:14px"><b>Mail do klienta NIE został wysłany</b> (przekroczony limit wysyłki). Wyślij klientowi ręcznie informację RODO, informację o dystrybutorze${d.kompletny ? '' : ' i arkusz struktury wiekowej'}.</p>`
+		: ''
+}
 <table style="font-size:14px">
 <tr><td style="padding:4px 16px 4px 0;color:#4a4a4a">Firma</td><td><b>${esc(d.firmaNazwa)}</b> · NIP ${esc(d.nip)}</td></tr>
 <tr><td style="padding:4px 16px 4px 0;color:#4a4a4a">Program</td><td>${esc(d.branzaNazwa)} · Wariant ${RZYMSKIE[d.wariant]}</td></tr>
@@ -105,7 +117,7 @@ export async function wyslijMaile(
 ): Promise<{ blad: string; adresat: string }[]> {
 	const resend = new Resend(env.RESEND_API_KEY);
 	const bledy: { blad: string; adresat: string }[] = [];
-	const opiekun = mailDoOpiekuna(d);
+	const opiekun = mailDoOpiekuna({ ...d, bezMailaDoKlienta: !opcje.doKlienta });
 
 	const wysylki: { adresat: string; obietnica: ReturnType<typeof resend.emails.send> }[] = [];
 	if (opcje.doKlienta) {

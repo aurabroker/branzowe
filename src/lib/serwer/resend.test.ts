@@ -80,6 +80,12 @@ describe('maile wniosku — dane z formularza nie są HTML-em', () => {
 		expect(html).toContain('Jan &amp; Syn &quot;BUD&quot; sp. z o.o.');
 	});
 
+	it('przy długiej nazwie firmy temat zachowuje branżę i liczbę osób', () => {
+		const { subject } = mailDoOpiekuna(bazowe({ firmaNazwa: 'A'.repeat(250) }));
+		expect(subject).toContain('4 os.)');
+		expect(subject.length).toBeLessThanOrEqual(200);
+	});
+
 	it('temat maila do opiekuna jest jedną linią, nawet gdy nazwa firmy zawiera znaki nowej linii', () => {
 		const { subject } = mailDoOpiekuna(bazowe({ firmaNazwa: 'ACME\r\nBcc: obcy@zly.example' }));
 		expect(subject).not.toMatch(/[\r\n]/);
@@ -99,9 +105,10 @@ describe('wyslijMaile — tryb bez maila do zgłaszającego', () => {
 		expect(wyslane.map((m) => m.to).sort()).toEqual(['anna@example.com', 'opiekun@example.com']);
 	});
 
-	it('przy wyłączonym mailu do klienta wysyła tylko do opiekuna', async () => {
+	it('przy wyłączonym mailu do klienta wysyła tylko do opiekuna i mówi mu, co wysłać ręcznie', async () => {
 		wyslane.length = 0;
 		await wyslijMaile(env, bazowe(), { doKlienta: false });
 		expect(wyslane.map((m) => m.to)).toEqual(['opiekun@example.com']);
+		expect((wyslane[0] as unknown as { html: string }).html).toContain('NIE został wysłany');
 	});
 });

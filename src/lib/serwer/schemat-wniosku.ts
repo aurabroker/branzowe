@@ -47,8 +47,9 @@ function tekst(min: number, max: number, opcje: { dopuscWww?: boolean } = {}) {
 }
 
 /**
- * Z numeru telefonu zostają cyfry, plus, spacje, nawiasy, myślniki i oznaczenie
- * numeru wewnętrznego „wew.”; wymagane 9 cyfr.
+ * Z numeru telefonu zostają cyfry, plus, spacje, nawiasy, myślniki, ukośnik
+ * rozdzielający dwa numery i oznaczenie numeru wewnętrznego („wew.”, także
+ * zapisane jako „w.”, „ext”, „x” albo „#”); wymagane 9 cyfr.
  */
 const telefon = z
 	.string()
@@ -56,8 +57,10 @@ const telefon = z
 	.transform((s) =>
 		scalBialeZnaki(
 			s
+				.replace(/(?:\b(?:wewn?|w|ext|x)\b\.?|#)\s*(?=\d)/gi, ' wew. ')
+				.replace(/\s*(?:\/|,|;|\blub\b)\s*/gi, ' / ')
 				.split(/wew\.?/i)
-				.map((czesc) => czesc.replace(/[^0-9+ ()-]/g, ' ').replace(/\(\s*\)/g, ' '))
+				.map((czesc) => czesc.replace(/[^0-9+ ()/-]/g, ' ').replace(/\(\s*\)/g, ' '))
 				.join(' wew. ')
 		)
 			// po wycięciu dopisków mogą zostać osierocone myślniki, nawiasy i „wew.” na brzegach
@@ -124,10 +127,11 @@ export const schematWniosku = z.object({
 		// małe litery: limit wniosków na adresata nie może zależeć od wielkości liter
 		email: z.string().trim().toLowerCase().email().max(200),
 		telefon,
-		// pole informacyjne z <input type=date>: zły format zerujemy zamiast blokować wniosek
+		// pole informacyjne z <input type=date>; zapis polski (01.02.2027) zostawiamy
+		// dla opiekuna, nieczytelny zerujemy zamiast blokować wniosek
 		start: z
 			.string()
-			.regex(/^\d{4}-\d{2}-\d{2}$/)
+			.regex(/^(\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})$/)
 			.catch('')
 	}),
 	// tylko zgody z katalogu — nieznany kod to nie jest dane z naszego formularza
@@ -158,3 +162,22 @@ export const schematWniosku = z.object({
 		.strict()
 		.nullish()
 });
+
+/** Polskie nazwy pól do komunikatu walidacji, który widzi klient. */
+const NAZWY_POL: Record<string, string> = {
+	'firma.nazwa': 'Nazwa firmy',
+	'firma.nip': 'NIP',
+	'firma.adres': 'Adres firmy',
+	'kontakt.imie': 'Imię i nazwisko',
+	'kontakt.stanowisko': 'Stanowisko',
+	'kontakt.email': 'E-mail',
+	'kontakt.telefon': 'Telefon'
+};
+
+/** Komunikat dla klienta z pierwszego błędu walidacji, z nazwą pola, które trzeba poprawić. */
+export function komunikatWalidacji(blad: z.ZodError): string {
+	const problem = blad.issues[0];
+	if (!problem) return 'Popraw dane we wniosku';
+	const pole = NAZWY_POL[problem.path.join('.')];
+	return pole ? `${pole}: ${problem.message}` : `Popraw dane we wniosku (${problem.message})`;
+}

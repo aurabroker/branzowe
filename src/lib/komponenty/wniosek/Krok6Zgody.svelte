@@ -3,7 +3,7 @@
 	import { stan } from './stan.svelte';
 	import { formatujZl, RZYMSKIE } from '$lib/domena/skladka';
 	import { ZGODY, KODY_WYMAGANE } from '$lib/domena/zgody';
-	import { komunikatBleduWysylki } from '$lib/komunikat';
+	import { komunikatBleduWysylki, OGOLNY } from '$lib/komunikat';
 	import { odczytajZrodlo } from '$lib/zrodlo';
 
 	let otwarte = $state<Record<string, boolean>>({});
@@ -35,18 +35,23 @@
 				})
 			});
 			if (!odp.ok) {
-				const tekst = await odp.text();
-				throw new Error(komunikatBleduWysylki(odp.status, tekst));
+				stan.wysylka = { stan: 'blad', blad: komunikatBleduWysylki(odp.status, await odp.text()) };
+				return;
 			}
-			const { nr_wniosku } = (await odp.json()) as { nr_wniosku: string };
+			const { nr_wniosku, mail_wyslany } = (await odp.json()) as {
+				nr_wniosku: string;
+				mail_wyslany?: boolean;
+			};
 			const email = stan.kontakt.email;
 			const kompletny = !!stan.struktura;
 			stan.wyczysc();
 			await goto(
-				`/wniosek/dziekujemy?nr=${encodeURIComponent(nr_wniosku)}&email=${encodeURIComponent(email)}&kompletny=${kompletny ? 1 : 0}`
+				`/wniosek/dziekujemy?nr=${encodeURIComponent(nr_wniosku)}&email=${encodeURIComponent(email)}&kompletny=${kompletny ? 1 : 0}&mail=${mail_wyslany === false ? 0 : 1}`
 			);
 		} catch (e) {
-			stan.wysylka = { stan: 'blad', blad: e instanceof Error ? e.message : 'nieznany błąd' };
+			// błąd sieci (np. „Failed to fetch”) — komunikat przeglądarki jest po angielsku
+			console.error('wysyłka wniosku:', e);
+			stan.wysylka = { stan: 'blad', blad: OGOLNY };
 		}
 	}
 </script>
