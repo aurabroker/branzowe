@@ -225,12 +225,14 @@ Ochrona publicznych endpointów (`src/lib/serwer/ochrona.ts`, bindingi w `wrangl
 | `LIMIT_WNIOSKI_IP` (tylko Worker) | 5 / 60 s na IP | `POST /api/wnioski` — jeden klient nie zasypie formularza |
 | `LIMIT_WNIOSKI_ADRESAT` (tylko Worker) | 2 / 60 s na skrzynkę | mail potwierdzający idzie na adres z formularza |
 | `LIMIT_GUS_IP` (tylko Worker) | 20 / 60 s na IP | `GET /api/gus` — nie da się odpytywać rejestru na nasz klucz bez końca |
-| limit dobowy w bazie (wszędzie) | 3 na e-mail, 5 na NIP, 60 łącznie | działa także przy ruchu z wielu IP |
+| limit dobowy w bazie (wszędzie) | 3 na e-mail, 5 na NIP (domeny właściciela zwolnione) | działa także przy ruchu z wielu IP |
+| próg dobowy bez maila (wszędzie) | 60 łącznie | wniosek przyjęty, ale bez maila do zgłaszającego — formularz nie rozsyła wiadomości na cudze adresy |
+| twardy limit dobowy (wszędzie) | 300 łącznie | chroni bazę wspólną z CRM przed zalaniem |
 
-`POST /api/wnioski` przyjmuje żądania tylko z własnej strony (nagłówek `Origin`),
-do 32 kB. Wartości z formularza trafiają do maili wyłącznie przez `esc()`
+`POST /api/wnioski` odrzuca żądania z obcej strony (obcy `Origin` albo
+`Sec-Fetch-Site: cross-site`; brak `Origin` przepuszcza), do 32 kB. Wartości z formularza trafiają do maili wyłącznie przez `esc()`
 (`src/lib/serwer/html.ts`), a schemat (`src/lib/serwer/schemat-wniosku.ts`)
-odrzuca znaczniki i adresy stron w polach tekstowych. Na Pages `/api/gus` nie ma
+odrzuca adresy stron w polach tekstowych, a znaki `<` i `>` zamienia na spację. Na Pages `/api/gus` nie ma
 limitu częstotliwości — domyka to dopiero przeniesienie produkcji na Workera
 albo Turnstile w kreatorze.
 

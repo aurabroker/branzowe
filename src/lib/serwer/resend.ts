@@ -100,25 +100,39 @@ export function mailDoOpiekuna(d: DaneMaila): { subject: string; html: string } 
  */
 export async function wyslijMaile(
 	env: App.Platform['env'],
-	d: DaneMaila
+	d: DaneMaila,
+	opcje: { doKlienta: boolean } = { doKlienta: true }
 ): Promise<{ blad: string; adresat: string }[]> {
 	const resend = new Resend(env.RESEND_API_KEY);
 	const bledy: { blad: string; adresat: string }[] = [];
-	const klient = mailDoKlienta(d);
 	const opiekun = mailDoOpiekuna(d);
 
-	const wyniki = await Promise.allSettled([
-		resend.emails.send({
+	const wysylki: { adresat: string; obietnica: ReturnType<typeof resend.emails.send> }[] = [];
+	if (opcje.doKlienta) {
+		wysylki.push({
+			adresat: d.email,
+			obietnica: resend.emails.send({
+				from: env.MAIL_OD,
+				to: d.email,
+				replyTo: env.MAIL_OPIEKUN,
+				...mailDoKlienta(d),
+				...(d.zalaczniki?.length ? { attachments: d.zalaczniki } : {})
+			})
+		});
+	}
+	wysylki.push({
+		adresat: env.MAIL_OPIEKUN,
+		obietnica: resend.emails.send({
 			from: env.MAIL_OD,
-			to: d.email,
-			replyTo: env.MAIL_OPIEKUN,
-			...klient,
-			...(d.zalaczniki?.length ? { attachments: d.zalaczniki } : {})
-		}),
-		resend.emails.send({ from: env.MAIL_OD, to: env.MAIL_OPIEKUN, replyTo: d.email, ...opiekun })
-	]);
+			to: env.MAIL_OPIEKUN,
+			replyTo: d.email,
+			...opiekun
+		})
+	});
+
+	const wyniki = await Promise.allSettled(wysylki.map((w) => w.obietnica));
 	wyniki.forEach((w, i) => {
-		const adresat = i === 0 ? d.email : env.MAIL_OPIEKUN;
+		const adresat = wysylki[i].adresat;
 		if (w.status === 'rejected') bledy.push({ adresat, blad: String(w.reason) });
 		else if (w.value.error) bledy.push({ adresat, blad: w.value.error.message });
 	});

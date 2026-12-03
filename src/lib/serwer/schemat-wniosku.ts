@@ -9,10 +9,11 @@ import { ZGODY } from '$lib/domena/zgody';
  * testować bez uruchamiania Workera.
  *
  * Dane z tego formularza trafiają do maila wysyłanego na adres podany przez
- * zgłaszającego, więc pola tekstowe nie mogą nieść znaczników ani adresów
- * stron: inaczej formularz służy do rozsyłania cudzych treści z naszej domeny.
- * Tam, gdzie da się dane oczyścić bez utraty sensu (telefon, atrybucja,
- * białe znaki), czyścimy zamiast odrzucać — odrzucony wniosek to utracony klient.
+ * zgłaszającego, więc pola tekstowe nie mogą nieść adresów stron: inaczej
+ * formularz służy do rozsyłania cudzych treści z naszej domeny. Znaki < i >
+ * zamieniamy na spację (mail i tak koduje każdą wartość przez esc()), białe
+ * znaki scalamy, telefon i atrybucję czyścimy — odrzucony wniosek to utracony
+ * klient, więc odrzucamy tylko to, czego nie da się bezpiecznie oczyścić.
  */
 export const db = produkty as unknown as Produkty;
 export const CENNIK_WERSJA = 'branze-2607';
@@ -23,7 +24,6 @@ const RokNajmlodszy = new Date().getFullYear() - 10;
 /** Białe znaki i znaki sterujące (w tym nowe linie) → pojedyncza spacja. */
 const scalBialeZnaki = (s: string) => s.replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim();
 
-const bezZnacznikow = (s: string) => !/[<>]/.test(s);
 const bezProtokolu = (s: string) => !s.includes('://');
 const bezWww = (s: string) => !/www\./i.test(s);
 
@@ -35,27 +35,38 @@ function tekst(min: number, max: number, opcje: { dopuscWww?: boolean } = {}) {
 	const pole = z
 		.string()
 		.min(min)
-		.refine(bezZnacznikow, 'pole zawiera niedozwolone znaki (< lub >)')
 		.refine(
 			(s) => bezProtokolu(s) && (opcje.dopuscWww || bezWww(s)),
 			'pole nie może zawierać adresu strony'
 		);
-	return z.string().max(max).transform(scalBialeZnaki).pipe(pole);
+	return z
+		.string()
+		.max(max)
+		.transform((s) => scalBialeZnaki(s.replace(/[<>]/g, ' ')))
+		.pipe(pole);
 }
 
-/** Z numeru telefonu zostają cyfry, plus, spacje, nawiasy i myślniki; wymagane 9 cyfr. */
+/**
+ * Z numeru telefonu zostają cyfry, plus, spacje, nawiasy, myślniki i oznaczenie
+ * numeru wewnętrznego „wew.”; wymagane 9 cyfr.
+ */
 const telefon = z
 	.string()
 	.max(60)
 	.transform((s) =>
-		scalBialeZnaki(s.replace(/[^0-9+ ()-]/g, ' ').replace(/\(\s*\)/g, ' '))
-			// po wycięciu dopisków mogą zostać osierocone myślniki i nawiasy na brzegach
+		scalBialeZnaki(
+			s
+				.split(/wew\.?/i)
+				.map((czesc) => czesc.replace(/[^0-9+ ()-]/g, ' ').replace(/\(\s*\)/g, ' '))
+				.join(' wew. ')
+		)
+			// po wycięciu dopisków mogą zostać osierocone myślniki, nawiasy i „wew.” na brzegach
 			.replace(/^[^0-9+(]+|[^0-9)]+$/g, '')
 	)
 	.pipe(
 		z
 			.string()
-			.max(20)
+			.max(30)
 			.refine((s) => s.replace(/\D/g, '').length >= 9, 'nieprawidłowy numer telefonu')
 	);
 
@@ -113,11 +124,11 @@ export const schematWniosku = z.object({
 		// małe litery: limit wniosków na adresata nie może zależeć od wielkości liter
 		email: z.string().trim().toLowerCase().email().max(200),
 		telefon,
+		// pole informacyjne z <input type=date>: zły format zerujemy zamiast blokować wniosek
 		start: z
 			.string()
-			.regex(/^(\d{4}-\d{2}-\d{2})?$/, 'nieprawidłowa data startu')
-			.optional()
-			.default('')
+			.regex(/^\d{4}-\d{2}-\d{2}$/)
+			.catch('')
 	}),
 	// tylko zgody z katalogu — nieznany kod to nie jest dane z naszego formularza
 	zgody: z.record(

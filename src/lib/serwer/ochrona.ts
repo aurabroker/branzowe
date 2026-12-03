@@ -19,13 +19,15 @@ export interface Limiter {
 const HOST_KANONICZNY = new URL(BAZA_URL).host;
 
 /**
- * POST przyjmujemy tylko z własnej strony. Przeglądarka zawsze dołącza Origin
- * do POST-a z fetch, więc jego brak oznacza klienta spoza przeglądarki.
+ * POST z cudzej strony odrzucamy: przeglądarka oznacza go Origin obcej domeny
+ * albo Sec-Fetch-Site: cross-site. Brak Origin przepuszczamy — skrypt i tak
+ * podrobi ten nagłówek, a rzadka przeglądarka lub rozszerzenie, które go
+ * wycina, kosztowałoby nas prawdziwy wniosek. Przed skryptami chronią limity.
  */
 export function zaufanePochodzenie(request: Request, url: URL): boolean {
 	if (request.headers.get('sec-fetch-site') === 'cross-site') return false;
 	const origin = request.headers.get('origin');
-	if (!origin) return false;
+	if (!origin) return true;
 	let host: string;
 	try {
 		host = new URL(origin).host;
@@ -74,8 +76,38 @@ export async function wLimicie(limiter: Limiter | undefined, klucz: string): Pro
 	}
 }
 
-/** Ile wniosków w ciągu 24 godzin: na jeden e-mail, na jeden NIP i łącznie. */
-export const LIMITY_DOBOWE = { email: 3, nip: 5, ogolem: 60 } as const;
+/**
+ * Limity w oknie 24 godzin.
+ * - email, nip: kolejny wniosek na ten sam adres / NIP jest odrzucany;
+ * - ogolemBezMaila: powyżej tego progu wniosek jest przyjmowany, ale nie
+ *   wysyłamy maila do zgłaszającego — formularz nie służy wtedy do
+ *   rozsyłania wiadomości na cudze adresy, a prawdziwy klient nie traci wniosku;
+ * - ogolemBlokada: twardy limit chroniący bazę wspólną z CRM przed zalaniem.
+ * Dotychczasowy ruch to najwyżej 2 wnioski na dobę.
+ */
+export const LIMITY_DOBOWE = {
+	email: 3,
+	nip: 5,
+	ogolemBezMaila: 60,
+	ogolemBlokada: 300
+} as const;
+
+/** Domeny właściciela: agenci i testy wewnętrzne nie podlegają limitom na e-mail i NIP. */
+export const DOMENY_WLASCICIELA = [
+	'auraexpert.pl',
+	'auraconsulting.pl',
+	'utratadochodu.pl',
+	'utratadochodu.com',
+	'beautypolisa.eu',
+	'grupowe.pro',
+	'gwarancje.pro',
+	'idzik.org.pl'
+] as const;
+
+export function zDomenyWlasciciela(email: string): boolean {
+	const domena = email.trim().toLowerCase().split('@').pop() ?? '';
+	return DOMENY_WLASCICIELA.some((d) => domena === d || domena.endsWith('.' + d));
+}
 
 export interface Liczniki {
 	ogolem: number | null;
@@ -83,12 +115,27 @@ export interface Liczniki {
 	nip: number | null;
 }
 
-/** Który limit dobowy został wyczerpany; null, gdy żaden albo gdy liczników nie ma. */
-export function ocenLimityDobowe(l: Liczniki): 'email' | 'nip' | 'ogolem' | null {
-	if (l.email !== null && l.email >= LIMITY_DOBOWE.email) return 'email';
-	if (l.nip !== null && l.nip >= LIMITY_DOBOWE.nip) return 'nip';
-	if (l.ogolem !== null && l.ogolem >= LIMITY_DOBOWE.ogolem) return 'ogolem';
-	return null;
+export interface OcenaLimitow {
+	/** wyczerpany limit, który blokuje wniosek; null — wniosek przyjmujemy */
+	blokada: 'email' | 'nip' | 'ogolem' | null;
+	/** czy wysłać mail potwierdzający na adres podany w formularzu */
+	mailDoKlienta: boolean;
+}
+
+/** Ocena limitów dobowych. Brak liczników (awaria bazy) niczego nie blokuje. */
+export function ocenLimityDobowe(l: Liczniki, email: string): OcenaLimitow {
+	const wewnetrzny = zDomenyWlasciciela(email);
+	if (l.ogolem !== null && l.ogolem >= LIMITY_DOBOWE.ogolemBlokada) {
+		return { blokada: 'ogolem', mailDoKlienta: false };
+	}
+	if (!wewnetrzny && l.email !== null && l.email >= LIMITY_DOBOWE.email) {
+		return { blokada: 'email', mailDoKlienta: false };
+	}
+	if (!wewnetrzny && l.nip !== null && l.nip >= LIMITY_DOBOWE.nip) {
+		return { blokada: 'nip', mailDoKlienta: false };
+	}
+	const mailDoKlienta = l.ogolem === null || l.ogolem < LIMITY_DOBOWE.ogolemBezMaila;
+	return { blokada: null, mailDoKlienta };
 }
 
 /** Liczniki wniosków z ostatnich 24 godzin. Błąd odczytu daje null, nie wyjątek. */
@@ -119,9 +166,7 @@ export async function policzDobowe(
 	return { ogolem, email: naEmail, nip: naNip };
 }
 
-export type OdczytJson =
-	| { ok: true; dane: unknown }
-	| { ok: false; powod: 'za-duze' | 'zly-json' };
+export type OdczytJson = { ok: true; dane: unknown } | { ok: false; powod: 'za-duze' | 'zly-json' };
 
 /** Czyta ciało żądania jako JSON, odrzucając je, gdy przekracza limit bajtów. */
 export async function czytajJsonZLimitem(request: Request, maxBajtow: number): Promise<OdczytJson> {

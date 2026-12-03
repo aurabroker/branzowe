@@ -3,6 +3,7 @@
 	import { stan } from './stan.svelte';
 	import { formatujZl, RZYMSKIE } from '$lib/domena/skladka';
 	import { ZGODY, KODY_WYMAGANE } from '$lib/domena/zgody';
+	import { komunikatBleduWysylki } from '$lib/komunikat';
 	import { odczytajZrodlo } from '$lib/zrodlo';
 
 	let otwarte = $state<Record<string, boolean>>({});
@@ -35,7 +36,7 @@
 			});
 			if (!odp.ok) {
 				const tekst = await odp.text();
-				throw new Error(`${odp.status}: ${tekst.slice(0, 200)}`);
+				throw new Error(komunikatBleduWysylki(odp.status, tekst));
 			}
 			const { nr_wniosku } = (await odp.json()) as { nr_wniosku: string };
 			const email = stan.kontakt.email;
@@ -118,7 +119,7 @@
 
 {#if stan.wysylka.stan === 'blad'}
 	<div class="warnbox red">
-		<b>Nie udało się wysłać wniosku.</b> Spróbuj ponownie za chwilę. ({stan.wysylka.blad})
+		<b>Nie udało się wysłać wniosku.</b> {stan.wysylka.blad}
 	</div>
 {/if}
 

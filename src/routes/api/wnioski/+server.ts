@@ -22,9 +22,11 @@ const MAX_CIALO_BAJTOW = 32 * 1024;
 
 const ZA_CZESTO = 'Zbyt wiele zgłoszeń w krótkim czasie — spróbuj ponownie za minutę';
 const LIMIT_DOBOWY: Record<'email' | 'nip' | 'ogolem', string> = {
-	email: 'Z tego adresu e-mail wpłynęło już dziś kilka wniosków — skontaktuj się z nami bezpośrednio',
-	nip: 'Dla tej firmy wpłynęło już dziś kilka wniosków — skontaktuj się z nami bezpośrednio',
-	ogolem: 'Chwilowo nie przyjmujemy wniosków online — spróbuj jutro albo skontaktuj się z nami bezpośrednio'
+	email:
+		'Z tego adresu e-mail wpłynęło już dziś kilka wniosków. Napisz do nas: zgloszenie@auraexpert.pl',
+	nip: 'Dla tej firmy wpłynęło już dziś kilka wniosków. Napisz do nas: zgloszenie@auraexpert.pl',
+	ogolem:
+		'Chwilowo nie przyjmujemy wniosków online. Napisz do nas: zgloszenie@auraexpert.pl — odezwiemy się w ciągu dnia roboczego.'
 };
 
 /**
@@ -140,12 +142,18 @@ export const POST: RequestHandler = async ({ request, platform, fetch, url }) =>
 		error(429, ZA_CZESTO);
 	}
 	const supabase = supabaseAdmin(env);
-	const wyczerpany = ocenLimityDobowe(
-		await policzDobowe(supabase, dane.kontakt.email, dane.firma.nip)
+	const limity = ocenLimityDobowe(
+		await policzDobowe(supabase, dane.kontakt.email, dane.firma.nip),
+		dane.kontakt.email
 	);
-	if (wyczerpany) {
-		console.error('wnioski: wyczerpany limit dobowy:', wyczerpany);
-		error(429, LIMIT_DOBOWY[wyczerpany]);
+	if (limity.blokada) {
+		console.error('wnioski: wyczerpany limit dobowy:', limity.blokada);
+		error(429, LIMIT_DOBOWY[limity.blokada]);
+	}
+	if (!limity.mailDoKlienta) {
+		console.error(
+			'wnioski: przekroczony próg dobowy — wniosek przyjęty bez maila do zgłaszającego'
+		);
 	}
 
 	const wiersz = {
@@ -191,32 +199,44 @@ export const POST: RequestHandler = async ({ request, platform, fetch, url }) =>
 
 	// maile: błąd nie wycofuje wniosku — logujemy do zdarzenia i jedziemy dalej
 	const zalaczniki = await zalacznikiMaila(platform, fetch, url.origin, !dane.struktura);
-	const bledyMaili = await wyslijMaile(env, {
-		nrWniosku: wpis.nr_wniosku,
-		branzaNazwa: db.branze.find((b) => b.slug === dane.branza)!.nazwa,
-		wariant: dane.wariant,
-		liczbaOsob: dane.liczba_osob,
-		kompletny: !!dane.struktura,
-		firmaNazwa: dane.firma.nazwa,
-		nip: dane.firma.nip,
-		email: dane.kontakt.email,
-		imie: dane.kontakt.imie,
-		telefon: dane.kontakt.telefon,
-		wyliczenie: w,
-		adopcja: dane.zalozona_adopcja,
-		bazaUrl: url.origin,
-		zalaczniki
-	}).catch((e) => [{ adresat: '-', blad: String(e) }]);
+	const bledyMaili = await wyslijMaile(
+		env,
+		{
+			nrWniosku: wpis.nr_wniosku,
+			branzaNazwa: db.branze.find((b) => b.slug === dane.branza)!.nazwa,
+			wariant: dane.wariant,
+			liczbaOsob: dane.liczba_osob,
+			kompletny: !!dane.struktura,
+			firmaNazwa: dane.firma.nazwa,
+			nip: dane.firma.nip,
+			email: dane.kontakt.email,
+			imie: dane.kontakt.imie,
+			telefon: dane.kontakt.telefon,
+			wyliczenie: w,
+			adopcja: dane.zalozona_adopcja,
+			bazaUrl: url.origin,
+			zalaczniki
+		},
+		{ doKlienta: limity.mailDoKlienta }
+	).catch((e) => [{ adresat: '-', blad: String(e) }]);
 
 	const zdarzenia = [
 		{
 			typ: 'wyslano',
-			dane: { wniosek: wpis.id, branza: dane.branza, zrodlo: dane.zrodlo_wizyty ?? null }
+			dane: {
+				wniosek: wpis.id,
+				branza: dane.branza,
+				zrodlo: dane.zrodlo_wizyty ?? null
+			}
 		},
-		...(atrybucjaPominieta
-			? [{ typ: 'atrybucja_pominieta', dane: { wniosek: wpis.id } }]
-			: []),
-		...bledyMaili.map((b) => ({ typ: 'mail_blad', dane: { wniosek: wpis.id, ...b } }))
+		...(atrybucjaPominieta ? [{ typ: 'atrybucja_pominieta', dane: { wniosek: wpis.id } }] : []),
+		...(limity.mailDoKlienta
+			? []
+			: [{ typ: 'mail_klienta_pominiety', dane: { wniosek: wpis.id } }]),
+		...bledyMaili.map((b) => ({
+			typ: 'mail_blad',
+			dane: { wniosek: wpis.id, ...b }
+		}))
 	];
 	await supabase.from('ezb_zdarzenia').insert(zdarzenia.map((z) => ({ ...z, sesja: wpis.id })));
 

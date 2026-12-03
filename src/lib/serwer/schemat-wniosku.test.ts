@@ -34,6 +34,8 @@ function bazowy() {
 }
 
 const przechodzi = (p: unknown) => schematWniosku.safeParse(p).success;
+type Wynik = ReturnType<typeof schematWniosku.parse>;
+type Payload = ReturnType<typeof bazowy>;
 
 describe('schemat wniosku — poprawne dane', () => {
 	it('przyjmuje payload w kształcie wysyłanym przez kreator', () => {
@@ -81,23 +83,44 @@ describe('schemat wniosku — NIP to dokładnie dziesięć cyfr', () => {
 
 describe('schemat wniosku — pola tekstowe nie przenoszą znaczników ani linków', () => {
 	it.each([
-		['nazwa firmy ze znacznikiem', (p: ReturnType<typeof bazowy>) => (p.firma.nazwa = 'ACME <b>pilne</b>')],
-		['nazwa firmy z adresem strony', (p: ReturnType<typeof bazowy>) => (p.firma.nazwa = 'Zaloguj się: https://zly.example/login')],
-		['imię z www', (p: ReturnType<typeof bazowy>) => (p.kontakt.imie = 'Wejdź na www.zly.example')],
-		['imię ze znacznikiem', (p: ReturnType<typeof bazowy>) => (p.kontakt.imie = '<img src=x onerror=alert(1)>')],
-		['imię z adresem strony', (p: ReturnType<typeof bazowy>) => (p.kontakt.imie = 'Kliknij http://zly.example')],
-		['stanowisko ze znacznikiem', (p: ReturnType<typeof bazowy>) => (p.kontakt.stanowisko = '<script>x</script>')],
-		['adres ze znacznikiem', (p: ReturnType<typeof bazowy>) => (p.firma.adres = 'ul. <u>Długa</u> 1')]
+		['nazwa firmy z adresem strony', (p: Payload) => (p.firma.nazwa = 'Zaloguj: https://zly.example')],
+		['imię z www', (p: Payload) => (p.kontakt.imie = 'Wejdź na www.zly.example')],
+		['imię z adresem strony', (p: Payload) => (p.kontakt.imie = 'Kliknij http://zly.example')],
+		['stanowisko z adresem strony', (p: Payload) => (p.kontakt.stanowisko = 'https://zly.example')]
 	])('odrzuca: %s', (_opis, zepsuj) => {
 		const p = bazowy();
 		zepsuj(p);
 		expect(przechodzi(p)).toBe(false);
 	});
 
+	it.each([
+		['nazwa firmy', (p: Payload) => (p.firma.nazwa = 'Beauty <3 Studio'), (w: Wynik) => w.firma.nazwa],
+		['nazwa ze znacznikiem', (p: Payload) => (p.firma.nazwa = 'ACME <b>pilne</b>'), (w: Wynik) => w.firma.nazwa],
+		['imię', (p: Payload) => (p.kontakt.imie = '<img src=x onerror=alert(1)>'), (w: Wynik) => w.kontakt.imie],
+		['stanowisko', (p: Payload) => (p.kontakt.stanowisko = 'Właściciel -> HR'), (w: Wynik) => w.kontakt.stanowisko],
+		['adres', (p: Payload) => (p.firma.adres = 'ul. <u>Długa</u> 1'), (w: Wynik) => w.firma.adres]
+	])('znaki < i > w polu „%s” zamienia na spację zamiast odrzucać wniosek', (_opis, ustaw, pole) => {
+		const p = bazowy();
+		ustaw(p);
+		expect(pole(schematWniosku.parse(p))).not.toMatch(/[<>]/);
+	});
+
 	it('z telefonu zostawia tylko znaki numeru — dopisek nie może kosztować utraty wniosku', () => {
 		const p = bazowy();
 		p.kontakt.telefon = 'tel. <i>+48 123 456 789</i> (rano)';
 		expect(schematWniosku.parse(p).kontakt.telefon).toBe('+48 123 456 789');
+	});
+
+	it('w telefonie zachowuje numer wewnętrzny', () => {
+		const p = bazowy();
+		p.kontakt.telefon = '600 000 000 wew. 12';
+		expect(schematWniosku.parse(p).kontakt.telefon).toBe('600 000 000 wew. 12');
+	});
+
+	it('datę startu w innym formacie zeruje zamiast odrzucać wniosek — pole jest informacyjne', () => {
+		const p = bazowy();
+		p.kontakt.start = '01.02.2027';
+		expect(schematWniosku.parse(p).kontakt.start).toBe('');
 	});
 
 	it('odrzuca telefon, w którym po oczyszczeniu jest mniej niż dziewięć cyfr', () => {

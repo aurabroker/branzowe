@@ -47,6 +47,16 @@ function wytnij(xml: string, tag: string): string | null {
 	return m ? m[1].trim() : null;
 }
 
+/**
+ * Wartość pola z odpowiedzi BIR. Odpowiedź to XML zapisany jako tekst w kopercie
+ * SOAP: po zdjęciu kodowania koperty (odkoduj na całym wyniku) wartości pól
+ * mają jeszcze własne encje — „KOWALSKI &amp; SYN” — więc dekodujemy je drugi raz.
+ */
+export function wartoscPola(xml: string, tag: string): string | undefined {
+	const surowa = wytnij(xml, tag);
+	return surowa ? odkoduj(surowa) || undefined : undefined;
+}
+
 function odkoduj(s: string): string {
 	return s
 		.replaceAll('&lt;', '<')
@@ -80,7 +90,7 @@ export async function szukajPoNip(nip: string, klucz: string): Promise<FirmaZGus
 		throw new GusAwaria(`BIR ErrorCode ${kod}`);
 	}
 
-	const pole = (t: string) => wytnij(wynik, t) || undefined;
+	const pole = (t: string) => wartoscPola(wynik, t);
 	const nazwa = pole('Nazwa');
 	const regon = pole('Regon');
 	// brak Nazwa = nie znaleziono (wg dokumentacji BIR)
@@ -114,8 +124,10 @@ export async function szukajPoNip(nip: string, klucz: string): Promise<FirmaZGus
 		const wiersze = dane.match(/<dane>[\s\S]*?<\/dane>/g) ?? [];
 		const przewazajacy = wiersze.find((w) => /_pkd_?[Pp]rzewazajace>\s*1/.test(w)) ?? wiersze[0];
 		if (przewazajacy) {
-			firma.pkd_kod = przewazajacy.match(/_pkd_?[Kk]od>([^<]+)</)?.[1]?.trim();
-			firma.pkd_opis = przewazajacy.match(/_pkd_?[Nn]azwa>([^<]+)</)?.[1]?.trim();
+			const kod = przewazajacy.match(/_pkd_?[Kk]od>([^<]+)</)?.[1]?.trim();
+			const opis = przewazajacy.match(/_pkd_?[Nn]azwa>([^<]+)</)?.[1]?.trim();
+			firma.pkd_kod = kod ? odkoduj(kod) : undefined;
+			firma.pkd_opis = opis ? odkoduj(opis) : undefined;
 		}
 	} catch {
 		// PKD jest informacyjne — brak nie blokuje kreatora

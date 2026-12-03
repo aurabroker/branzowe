@@ -1,8 +1,21 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import produkty from '$lib/dane/produkty.json';
 import type { Produkty } from '$lib/domena/typy';
 import { wyliczSkladke } from '$lib/domena/skladka';
-import { mailDoKlienta, mailDoOpiekuna, type DaneMaila } from './resend';
+import { mailDoKlienta, mailDoOpiekuna, wyslijMaile, type DaneMaila } from './resend';
+
+/** Atrapa Resend: zapisuje adresatów zamiast wysyłać. */
+const wyslane: { to: string }[] = [];
+vi.mock('resend', () => ({
+	Resend: class {
+		emails = {
+			send: async (m: { to: string }) => {
+				wyslane.push(m);
+				return { data: { id: 'x' }, error: null };
+			}
+		};
+	}
+}));
 
 const db = produkty as unknown as Produkty;
 
@@ -70,5 +83,25 @@ describe('maile wniosku — dane z formularza nie są HTML-em', () => {
 	it('temat maila do opiekuna jest jedną linią, nawet gdy nazwa firmy zawiera znaki nowej linii', () => {
 		const { subject } = mailDoOpiekuna(bazowe({ firmaNazwa: 'ACME\r\nBcc: obcy@zly.example' }));
 		expect(subject).not.toMatch(/[\r\n]/);
+	});
+});
+
+describe('wyslijMaile — tryb bez maila do zgłaszającego', () => {
+	const env = {
+		RESEND_API_KEY: 'k',
+		MAIL_OD: 'od@example.com',
+		MAIL_OPIEKUN: 'opiekun@example.com'
+	} as unknown as App.Platform['env'];
+
+	it('domyślnie wysyła do klienta i do opiekuna', async () => {
+		wyslane.length = 0;
+		await wyslijMaile(env, bazowe());
+		expect(wyslane.map((m) => m.to).sort()).toEqual(['anna@example.com', 'opiekun@example.com']);
+	});
+
+	it('przy wyłączonym mailu do klienta wysyła tylko do opiekuna', async () => {
+		wyslane.length = 0;
+		await wyslijMaile(env, bazowe(), { doKlienta: false });
+		expect(wyslane.map((m) => m.to)).toEqual(['opiekun@example.com']);
 	});
 });
