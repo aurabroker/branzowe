@@ -11,7 +11,8 @@ import {
 	czytajJsonZLimitem,
 	kluczAdresata,
 	kluczIp,
-	ocenLimityDobowe,
+	blokadaPrzedZapisem,
+	mailDoKlientaPoZapisie,
 	policzLiczniki,
 	skrotIp,
 	wLimicie,
@@ -135,24 +136,18 @@ export const POST: RequestHandler = async ({ request, platform, fetch, url }) =>
 
 	// Mail idzie na adres podany w formularzu — limit na adresata zamyka drogę
 	// do zasypywania cudzej skrzynki; limit dobowy działa też przy wielu IP.
-	if (
-		!(await wLimicie(env.LIMIT_WNIOSKI_ADRESAT, `mail:${kluczAdresata(dane.kontakt.email)}`))
-	) {
+	const emailKlucz = kluczAdresata(dane.kontakt.email);
+	if (!(await wLimicie(env.LIMIT_WNIOSKI_ADRESAT, `mail:${emailKlucz}`))) {
 		error(429, ZA_CZESTO);
 	}
 	const supabase = supabaseAdmin(env);
 	const ipSkrot = await skrotIp(kluczIp(request), env.SUPABASE_SERVICE_ROLE_KEY);
-	const limity = ocenLimityDobowe(
-		await policzLiczniki(supabase, dane.kontakt.email, dane.firma.nip, ipSkrot)
+	const blokada = blokadaPrzedZapisem(
+		await policzLiczniki(supabase, emailKlucz, dane.firma.nip, ipSkrot)
 	);
-	if (limity.blokada) {
-		console.error('wnioski: wyczerpany limit dobowy:', limity.blokada);
-		error(429, LIMIT_DOBOWY[limity.blokada]);
-	}
-	if (!limity.mailDoKlienta) {
-		console.error(
-			'wnioski: przekroczony próg dobowy — wniosek przyjęty bez maila do zgłaszającego'
-		);
+	if (blokada) {
+		console.error('wnioski: wyczerpany limit dobowy:', blokada);
+		error(429, LIMIT_DOBOWY[blokada]);
 	}
 
 	const wiersz = {
@@ -164,7 +159,8 @@ export const POST: RequestHandler = async ({ request, platform, fetch, url }) =>
 		liczba_osob: dane.liczba_osob,
 		struktura: dane.struktura,
 		firma: dane.firma,
-		kontakt: dane.kontakt,
+		// klucz skrzynki do limitu maili: ofiara+1@ i ofiara+2@ to ta sama skrzynka
+		kontakt: { ...dane.kontakt, email_klucz: emailKlucz },
 		zgody: Object.fromEntries(
 			Object.entries(dane.zgody).map(([k, v]) => [k, { ...v, ts: new Date().toISOString() }])
 		),
@@ -196,6 +192,18 @@ export const POST: RequestHandler = async ({ request, platform, fetch, url }) =>
 		error(500, 'Nie udało się zapisać wniosku');
 	}
 
+	// O mailu do zgłaszającego decydują liczniki odczytane PO zapisie (wliczają
+	// ten wniosek) — przy sprawdzeniu przed zapisem równoległe żądania widziały
+	// ten sam stan i każde wysyłało mail. Szczegóły: mailDoKlientaPoZapisie.
+	const mailDoKlienta = mailDoKlientaPoZapisie(
+		await policzLiczniki(supabase, emailKlucz, dane.firma.nip, ipSkrot)
+	);
+	if (!mailDoKlienta) {
+		console.error(
+			'wnioski: przekroczony próg dobowy — wniosek przyjęty bez maila do zgłaszającego'
+		);
+	}
+
 	// maile: błąd nie wycofuje wniosku — logujemy do zdarzenia i jedziemy dalej
 	const zalaczniki = await zalacznikiMaila(platform, fetch, url.origin, !dane.struktura);
 	const bledyMaili = await wyslijMaile(
@@ -216,7 +224,7 @@ export const POST: RequestHandler = async ({ request, platform, fetch, url }) =>
 			bazaUrl: url.origin,
 			zalaczniki
 		},
-		{ doKlienta: limity.mailDoKlienta }
+		{ doKlienta: mailDoKlienta }
 	).catch((e) => [{ adresat: '-', blad: String(e) }]);
 
 	const zdarzenia = [
@@ -231,9 +239,7 @@ export const POST: RequestHandler = async ({ request, platform, fetch, url }) =>
 			}
 		},
 		...(atrybucjaPominieta ? [{ typ: 'atrybucja_pominieta', dane: { wniosek: wpis.id } }] : []),
-		...(limity.mailDoKlienta
-			? []
-			: [{ typ: 'mail_klienta_pominiety', dane: { wniosek: wpis.id } }]),
+		...(mailDoKlienta ? [] : [{ typ: 'mail_klienta_pominiety', dane: { wniosek: wpis.id } }]),
 		...bledyMaili.map((b) => ({
 			typ: 'mail_blad',
 			dane: { wniosek: wpis.id, ...b }
@@ -241,7 +247,6 @@ export const POST: RequestHandler = async ({ request, platform, fetch, url }) =>
 	];
 	await supabase.from('ezb_zdarzenia').insert(zdarzenia.map((z) => ({ ...z, sesja: wpis.id })));
 
-	const mailWyslany =
-		limity.mailDoKlienta && !bledyMaili.some((b) => b.adresat === dane.kontakt.email);
+	const mailWyslany = mailDoKlienta && !bledyMaili.some((b) => b.adresat === dane.kontakt.email);
 	return json({ nr_wniosku: wpis.nr_wniosku, mail_wyslany: mailWyslany }, { status: 201 });
 };

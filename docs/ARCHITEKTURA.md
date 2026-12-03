@@ -226,13 +226,17 @@ Ochrona publicznych endpointów (`src/lib/serwer/ochrona.ts`, bindingi w `wrangl
 | `LIMIT_WNIOSKI_ADRESAT` (tylko Worker) | 2 / 60 s na skrzynkę | mail potwierdzający idzie na adres z formularza |
 | `LIMIT_GUS_IP` (tylko Worker) | 20 / 60 s na IP | `GET /api/gus` — nie da się odpytywać rejestru na nasz klucz bez końca |
 | limit na IP w bazie (wszędzie) | 5 / godzinę na IP (IPv6: /64) | odrzuca; IP zapisany tylko jako skrót HMAC w `ezb_zdarzenia.dane.ip` |
-| progi bez maila (wszędzie) | 3 na e-mail, 5 na NIP, 60 łącznie / 24 h | wniosek przyjęty, ale bez maila do zgłaszającego; opiekun dostaje informację, żeby wysłać dokumenty ręcznie |
+| progi bez maila (wszędzie) | 3 na skrzynkę, 5 na NIP, 60 łącznie / 24 h | wniosek przyjęty, ale bez maila do zgłaszającego; opiekun dostaje informację, żeby wysłać dokumenty ręcznie. Liczone **po** zapisie wniosku, więc równoległe żądania nie przechodzą razem; skrzynka to `kontakt.email_klucz` (bez wielkości liter i dopisku po `+`, w Gmailu bez kropek) |
 | twardy limit dobowy (wszędzie) | 300 łącznie / 24 h | chroni bazę wspólną z CRM; przy limicie na IP wymaga wielu adresów IP |
 
 `POST /api/wnioski` odrzuca żądania z obcej strony (obcy `Origin` albo
-`Sec-Fetch-Site: cross-site`; brak `Origin` przepuszcza), do 32 kB. Wartości z formularza trafiają do maili wyłącznie przez `esc()`
-(`src/lib/serwer/html.ts`), a schemat (`src/lib/serwer/schemat-wniosku.ts`)
-odrzuca adresy stron w polach tekstowych, a znaki `<` i `>` zamienia na spację. Na Pages `/api/gus` nie ma
+`Sec-Fetch-Site: cross-site`; brak `Origin` przepuszcza), do 32 kB (ciało czytane
+strumieniowo i przerywane po limicie). Mail do zgłaszającego nie powtarza wolnego
+tekstu z formularza (imienia, nazwy firmy, telefonu) — adres nie jest potwierdzony,
+więc obcy nie może wysłać z naszej domeny własnej treści. Mail do opiekuna pokazuje
+wartości wyłącznie przez `esc()` (`src/lib/serwer/html.ts`), a schemat
+(`src/lib/serwer/schemat-wniosku.ts`) odrzuca adresy stron w polach tekstowych,
+a znaki `<` i `>` zamienia na spację. Na Pages `/api/gus` nie ma
 limitu częstotliwości — domyka to dopiero przeniesienie produkcji na Workera
 albo Turnstile w kreatorze.
 

@@ -38,18 +38,34 @@ const bazowe = (nadpisz: Partial<DaneMaila> = {}): DaneMaila => ({
 });
 
 describe('maile wniosku — dane z formularza nie są HTML-em', () => {
-	it('mail do klienta nie przenosi linku wstrzykniętego w nazwę firmy', () => {
-		const { html } = mailDoKlienta(
-			bazowe({ firmaNazwa: '<a href="https://zly.example/login">Zaloguj się do panelu</a>' })
+	it('mail do klienta nie powtarza wolnego tekstu z formularza — adres odbiorcy nie jest potwierdzony', () => {
+		const { subject, html } = mailDoKlienta(
+			bazowe({
+				firmaNazwa: 'Zwrot nadpłaty: wejdź na zly.example',
+				imie: 'Pilne zly.example',
+				telefon: '+48 999 999 999'
+			})
 		);
-		expect(html).not.toContain('<a href="https://zly.example');
-		expect(html).toContain('&lt;a href=&quot;https://zly.example/login&quot;&gt;');
+		expect(html).not.toContain('zly.example');
+		expect(subject).not.toContain('zly.example');
+		expect(html).not.toContain('999 999 999');
 	});
 
-	it('mail do klienta nie przenosi znacznika wstrzykniętego w imię', () => {
-		const { html } = mailDoKlienta(bazowe({ imie: '<img src=x onerror=alert(1)>' }));
+	it('mail do klienta nie przenosi znaczników z nazwy firmy ani imienia', () => {
+		const { html } = mailDoKlienta(
+			bazowe({
+				firmaNazwa: '<a href="https://zly.example/login">Zaloguj się do panelu</a>',
+				imie: '<img src=x onerror=alert(1)>'
+			})
+		);
+		expect(html).not.toContain('zly.example');
 		expect(html).not.toContain('<img src=x');
-		expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+	});
+
+	it('mail do klienta wskazuje firmę numerem NIP i numerem wniosku', () => {
+		const { html } = mailDoKlienta(bazowe());
+		expect(html).toContain('NIP 5252248481');
+		expect(html).toContain('EZB-2026-000123');
 	});
 
 	it('mail do klienta nie przenosi znacznika wstrzykniętego w NIP', () => {
@@ -75,8 +91,8 @@ describe('maile wniosku — dane z formularza nie są HTML-em', () => {
 		expect(html).not.toContain('"><script>');
 	});
 
-	it('zwykła nazwa z ampersandem i cudzysłowem trafia do maila zakodowana, nie ucięta', () => {
-		const { html } = mailDoKlienta(bazowe({ firmaNazwa: 'Jan & Syn "BUD" sp. z o.o.' }));
+	it('zwykła nazwa z ampersandem i cudzysłowem trafia do maila opiekuna zakodowana, nie ucięta', () => {
+		const { html } = mailDoOpiekuna(bazowe({ firmaNazwa: 'Jan & Syn "BUD" sp. z o.o.' }));
 		expect(html).toContain('Jan &amp; Syn &quot;BUD&quot; sp. z o.o.');
 	});
 

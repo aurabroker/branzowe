@@ -58,15 +58,22 @@ function skroc(v: string, max: number): string {
 	return v.length > max ? v.slice(0, max - 1) + '…' : v;
 }
 
+/**
+ * Mail na adres wpisany w formularzu. Adresu nikt nie potwierdził, więc mail
+ * nie powtarza żadnego wolnego tekstu z formularza (imienia, nazwy firmy,
+ * telefonu): inaczej obcy mógłby wysłać z naszej domeny dowolną treść, np.
+ * „wejdź na zly.example”, a programy pocztowe zamieniają taką domenę w link.
+ * Zostają tylko dane z naszego katalogu i liczby: NIP, branża, składka.
+ */
 export function mailDoKlienta(d: DaneMaila): { subject: string; html: string } {
 	return {
 		subject: jednaLinia(`Wniosek ${d.nrWniosku} przyjęty — ERGO Życie w Biznesie`),
 		html: `<div style="font-family:Roboto,Arial,sans-serif;max-width:640px;margin:0 auto;color:#1a1a1a">
 <div style="border-bottom:3px solid #C11F31;padding:18px 0"><b style="color:#C11F31;font-size:22px">ERGO</b> <span style="letter-spacing:2px;color:#4a4a4a">HESTIA</span></div>
 <h2 style="font-weight:900">Dziękujemy — wniosek ${esc(d.nrWniosku)} jest u nas</h2>
-<p>Dzień dobry${d.imie ? ` ${esc(d.imie)}` : ''},</p>
+<p>Dzień dobry,</p>
 <p>przyjęliśmy wniosek o grupowe ubezpieczenie na życie <b>ERGO Życie w Biznesie</b> dla firmy
-<b>${esc(d.firmaNazwa)}</b> (NIP ${esc(d.nip)}). Opiekun odezwie się w ciągu jednego dnia roboczego.</p>
+o NIP ${esc(d.nip)}. Opiekun odezwie się w ciągu jednego dnia roboczego.</p>
 <table width="100%" style="border-top:1px solid #dedede;border-bottom:1px solid #dedede;font-size:14px">${wierszeSkladki(d)}</table>
 ${
 	d.kompletny
